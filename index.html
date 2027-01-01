@@ -336,6 +336,26 @@ label.chk.acc input:checked{background:#f6dca6;border-color:#f6dca6;box-shadow:i
 .chips.tiles label{padding:9px 1px;font-size:9px;letter-spacing:-.3px;border-radius:16px;min-width:0}
 .tiles span{font-size:21px}
 #catbox{margin:0 -11px}.chips.tiles{gap:4px}.chips.tiles label{padding-left:0;padding-right:0;font-size:8.8px;letter-spacing:-.35px}
+
+/* PIN */
+input.pin{text-align:center;font-size:30px;letter-spacing:14px;padding-left:14px}
+input.pin::placeholder{letter-spacing:8px;font-size:18px}
+/* vault */
+.switch.vault{margin:4px 0 14px}.switch.vault button{font-size:10px;letter-spacing:0;padding:10px 2px}
+.duo{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0 4px}
+a.btn{display:block;text-align:center;text-decoration:none;border-radius:99px;padding:12px 6px;background:#f6dca6;color:#17130a;font-weight:700;font-size:13px}
+/* home search */
+#sq{margin:0 0 12px}#found[hidden],#hbody[hidden],.fab[hidden]{display:none!important}
+/* calendar */
+.month em.hol,.day.hol{color:#ff6b5e}.day.hol{font-weight:700}.day.sel.hol{color:#b3160a}.holname{color:#ff7a6b;font-weight:600}
+.box.warn{border-color:#ff7a6b}.box.ok{border-color:#5fe0a8}
+/* camera */
+.cam{position:relative;margin-top:10px}.cam[hidden]{display:none}
+.cam video{display:block;margin:0;width:100%;max-height:64vh;object-fit:contain;background:#000}
+.cam button.shutter,.cam button.shutter:active{position:absolute;left:50%;bottom:14px;translate:-50% 0;width:70px;height:70px;min-height:0;margin:0;padding:0;border-radius:50%;background:#fff;border:5px solid #17171c;box-shadow:0 0 0 3px #fff,0 4px 18px #000a}
+#hqr svg{display:block;width:100%;height:auto}#hqr{background:#fff;padding:18px}
+.dfield{display:grid;grid-template-columns:2fr 3fr;gap:8px;margin-bottom:8px}.dfield input{margin:0;min-width:0}
+.cam button.shutter,.cam button.shutter:active{position:absolute!important;bottom:14px!important;left:50%!important;animation:none!important}
 </style></head><body>
 <button id="update" hidden style="margin:0;border-radius:0">⬆️ Update available. Tap to install</button>
 <main id="app"></main>
@@ -12741,7 +12761,7 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
 /***/ })
 /******/ ])["default"];
 });</script>
-<script>const VERSION='b2e1552a';
+<script>const VERSION='cfe9fe01';
 'use strict';
 const STORE='moneybook.v1', enc=new TextEncoder(), dec=new TextDecoder();
 const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
@@ -12943,13 +12963,14 @@ async function bioUnlock(){
 }
 
 /* ---------- screens ---------- */
-function stop(){clearInterval(timer);timer=null;busy=false;if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}}
+let hot=null;
+function stop(){if(hot){const h=hot;hot=null;h.close()}clearInterval(timer);timer=null;busy=false;if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}}
 /* small flags kept outside the encrypted data so they work before unlocking */
-const K={synced:'mb.synced',pwAt:'mb.pwat',fails:'mb.fails',until:'mb.until',lite:'mb.lite'};
+const K={pin:'mb.pin',pinf:'mb.pinf',synced:'mb.synced',pwAt:'mb.pwat',fails:'mb.fails',until:'mb.until',lite:'mb.lite'};
 const DAY=864e5, since=k=>Date.now()-(+localStorage.getItem(k)||Date.now());
 const quietDays=()=>Math.floor(since(K.synced)/DAY);
 function wipe(why){
-  [STORE,BIO,'mb.backup',K.synced,K.pwAt,K.fails,K.until].forEach(k=>localStorage.removeItem(k));
+  [STORE,BIO,K.pin,K.pinf,'mb.backup',K.synced,K.pwAt,K.fails,K.until].forEach(k=>localStorage.removeItem(k));
   key=pass=null;items={};meta=null;scan=null;fclear().catch(()=>{}).finally(()=>lockScreen(why));
 }
 function failed(){
@@ -12959,13 +12980,60 @@ function failed(){
   return `Wrong passphrase. ${8-n} tries left.`;
 }
 const waiting=()=>Math.ceil(((+localStorage.getItem(K.until)||0)-Date.now())/1000);
-const passed=()=>{localStorage.removeItem(K.fails);localStorage.removeItem(K.until);localStorage.setItem(K.pwAt,Date.now())};
-function lockScreen(why){
+const passed=()=>{localStorage.removeItem(K.pinf);localStorage.removeItem(K.fails);localStorage.removeItem(K.until);localStorage.setItem(K.pwAt,Date.now())};
+/* ---------- 4-digit PIN: opens the same things biometrics can ---------- */
+const needPass=()=>{const at=+localStorage.getItem(K.pwAt);
+  return !at||Date.now()-at>7*DAY||!!(localStorage.getItem(K.synced)&&since(K.synced)>3*DAY&&Date.now()-at>3*DAY)};
+const pinTries=()=>6-(+localStorage.getItem(K.pinf)||0);
+const pinOk=()=>!!localStorage.getItem(K.pin)&&pinTries()>0&&!needPass();
+const bioOk=()=>!!localStorage.getItem(BIO)&&!needPass();
+const pinInput=(id,ph='••••')=>`<input type="password" id="${id}" class="pin" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" placeholder="${ph}" aria-label="PIN">`;
+async function setPin(v){
+  const s=rnd(16), iv=rnd(12), ct=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},await derive(v,s),enc.encode(pass)));
+  localStorage.setItem(K.pin,JSON.stringify({salt:b64(s),iv:b64(iv),ct:b64(ct)}));localStorage.removeItem(K.pinf);
+}
+// returns the passphrase, or null. The try is counted first, so closing the app does not give a free one.
+async function tryPin(v){
+  if(pinTries()<1)return null;
+  const b=JSON.parse(localStorage.getItem(K.pin));
+  localStorage.setItem(K.pinf,(+localStorage.getItem(K.pinf)||0)+1);
+  try{
+    const out=dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(b.iv)},await derive(v,unb64(b.salt)),unb64(b.ct)));
+    localStorage.removeItem(K.pinf);return out;
+  }catch(e){return null}
+}
+function bindPin(input,msg,then,locked){
+  input.oninput=async()=>{
+    input.value=input.value.replace(/\D/g,'').slice(0,4);
+    if(input.value.length<4)return;
+    const v=input.value;input.disabled=true;msg.textContent='Checking…';
+    const p=await tryPin(v);
+    if(!input.isConnected)return;
+    if(p!==null){msg.textContent='';return then(p)}
+    input.disabled=false;input.value='';
+    if(pinTries()<1)return locked();
+    msg.textContent=`Wrong PIN. ${pinTries()} tries left.`;input.focus();
+  };
+}
+function pinForm(){
+  modal.hidden=false;
+  modal.innerHTML=`<form class="box glass"><b>🔢 Choose a 4-digit PIN</b><div class="mute">Only for this phone. Avoid 1234 or your birth year.</div>${pinInput('n1','New PIN')}${pinInput('n2','Type it again')}<div class="red"></div><button>Save PIN</button><button type="button" class="alt">Cancel</button></form>`;
+  const close=()=>{modal.hidden=true;modal.innerHTML=''};
+  $('form',modal).onsubmit=async e=>{
+    e.preventDefault();const a=$('#n1').value,b=$('#n2').value,m=$('.red',modal);
+    if(!/^\d{4}$/.test(a)){m.textContent='Use 4 digits.';return}
+    if(a!==b){m.textContent='The two PINs do not match.';return}
+    await setPin(a);close();alert('PIN is on. Lock the app to try it.');syncView();
+  };
+  $('.alt',modal).onclick=close;
+}
+function lockScreen(why,usePass){
   stop();key=pass=null;items={};meta=null;nav.hidden=true;modal.hidden=true;modal.innerHTML='';
   if(localStorage.getItem(STORE)&&localStorage.getItem(K.synced)&&since(K.synced)>15*DAY)return wipe('No sync for 15 days, so everything on this device was erased. You can restore from a backup file.');
   const saved=localStorage.getItem(STORE);
-  const stale=saved&&localStorage.getItem(K.synced)&&since(K.synced)>3*DAY&&(!localStorage.getItem(K.pwAt)||since(K.pwAt)>3*DAY);
-  const bio=saved&&localStorage.getItem(BIO)&&!stale;
+  const quietLock=saved&&localStorage.getItem(K.synced)&&since(K.synced)>3*DAY&&needPass();
+  const due=saved&&(localStorage.getItem(K.pin)||localStorage.getItem(BIO))&&needPass();
+  const bio=saved&&bioOk(), pin=saved&&pinOk(), byPin=pin&&usePass!==true;
   const feats=[['💸','Track'],['💳','Cards'],['📅','Calendar'],['🔐','Vault'],['🔄','Sync'],['💾','Backup']];
   app.innerHTML=`<div class="intro"><div class="blob b1"></div><div class="blob b2"></div>
   <div class="logo">🌊</div><div class="tag">FLOWBOOK</div>
@@ -12973,13 +13041,13 @@ function lockScreen(why){
   <p class="lead">Private, offline and yours. Everything is encrypted on this device.</p></div>
   <form class="box glass" id="f">
   ${typeof why==='string'?`<div class="red">${esc(why)}</div>`:''}
-  <b>${saved?'🔒 Unlock your book':'✨ Create your passphrase'}</b><div class="mute">${saved?(stale?`Not synced for ${quietDays()} days. Enter your passphrase, then sync and save a backup.`:'Enter your passphrase to continue.'):'12+ characters; five random words is best. Use the same one on all devices. It cannot be recovered. Eight wrong tries erase this device.'}</div>
+  <b>${byPin?'🔒 Enter your PIN':saved?'🔒 Unlock your book':'✨ Create your passphrase'}</b>${byPin?pinInput('pin'):`<div class="mute">${saved?(quietLock?`Not synced for ${quietDays()} days. Enter your passphrase, then sync and save a backup.`:due?'Enter your passphrase. It is needed at least once every 7 days.':'Enter your passphrase to continue.'):'12+ characters; five random words is best. Use the same one on all devices. It cannot be recovered. Eight wrong tries erase this device.'}</div>
   <input type="password" id="p" placeholder="Passphrase" autocomplete="off" required ${saved?'':'minlength="12"'}>
   ${saved?'':`<input type="password" id="p2" placeholder="Type it again" required><input id="dn" placeholder="Name this device, e.g. My iPhone" maxlength="30" required>
   <div class="chips seg">${[['first','First device'],['join','Join my other device']].map(([v,l],i)=>`<label><input type="radio" name="mode" value="${v}" ${i?'':'checked'}>${l}</label>`).join('')}</div>`}
-  <button>${saved?'Unlock →':'Get started →'}</button>${bio?'<button type="button" class="alt" id="bio">👆 Unlock with Face ID / fingerprint</button>':''}<div id="m" class="red"></div></form>
+  <button>${saved?'Unlock →':'Get started →'}</button>`}${bio?'<button type="button" class="alt" id="bio">👆 Unlock with Face ID / fingerprint</button>':''}${byPin?'<button type="button" class="alt" id="usepw">Use passphrase</button>':pin?'<button type="button" class="alt" id="usepin">Use PIN</button>':''}<div id="m" class="red"></div></form>
   <h2>What's inside</h2><div class="feats">${feats.map(([e,t])=>`<div class="box"><span>${e}</span><b>${t}</b></div>`).join('')}</div>`;
-  const enter=async (p,isBio)=>{
+  const enter=async (p,isBio,viaPin)=>{
     try{
       salt=saved?unb64(JSON.parse(saved).salt):crypto.getRandomValues(new Uint8Array(16));
       const data=saved?await open_(saved,p):{items:{},meta:newMeta()};
@@ -12990,17 +13058,23 @@ function lockScreen(why){
       if(!saved){meta.joining=mode==='join';meta.name=name;meta.src={};if(!meta.joining)register(name)}
       upgrade();purge();await gc();
       if(!isBio)passed();
+      expireContacts();
       await save();navigator.storage?.persist?.();lastTouch=Date.now();
       if(!saved&&meta.joining){show('sync');devicesView();showJoin()}else show('home');
     }catch(err){
       key=pass=null;
       if(err.name!=='OperationError')$('#m').textContent='Error: '+err.name+' '+err.message;
+      else if(viaPin){localStorage.removeItem(K.pin);lockScreen('The PIN is out of date. Use your passphrase, then set the PIN again.')}
       else if(isBio)$('#m').textContent='Biometric entry is out of date. Use your passphrase, then turn biometrics off and on.';
       else{const m=failed();if($('#m'))$('#m').textContent=m}
     }
   };
+  if($('#usepw'))$('#usepw').onclick=()=>lockScreen(why,true);
+  if($('#usepin'))$('#usepin').onclick=()=>lockScreen(why);
+  if($('#pin'))bindPin($('#pin'),$('#m'),p=>enter(p,true,true),()=>lockScreen('Six wrong PINs. Enter your passphrase.'));
   $('#f').onsubmit=e=>{
     e.preventDefault();
+    if($('#pin'))return;
     if(waiting()>0){$('#m').textContent=`Wait ${waiting()} seconds before trying again.`;return}
     const p=$('#p').value;
     if(!saved&&p!==$('#p2').value){$('#m').textContent='Passphrases do not match';return}
@@ -13027,13 +13101,42 @@ const fab=()=>'<button class="fab" id="fab" aria-label="Add transaction">+</butt
 const txRow=t=>{const k=KINDS[t.dir];return `<div class="box row" data-tx="${esc(t.id)}"><div class="ico">${esc(emo(t))}</div><div class="grow"><b>${esc(t.title||catName(t))}</b><div class="mute">${esc(catName(t))} · ${esc(paidName(paidId(t)))}</div></div><div style="text-align:right"><b class="${k[2]}">${k[3]}${money(t.amount)}</b>${t.split?.length?`<div class="mute">your share ${money(val(t))}</div>`:''}</div></div>`};
 const bindTx=()=>{on('[data-tx]',el=>txForm(items[el.dataset.tx]));on('#fab',()=>txForm())};
 
+/* search everything. Values locked behind a passphrase are not searched. */
+function hits(q){
+  const out=[], has=(...a)=>a.filter(Boolean).join(' ').toLowerCase().includes(q), add=(id,e,name,type)=>out.push({id,e,name,type});
+  list('tx').filter(t=>has(t.title,catName(t),t.memo,String(t.amount),paidName(paidId(t)))).sort((a,b)=>b.date.localeCompare(a.date)).forEach(t=>add(t.id,emo(t),(t.title||catName(t))+' · ₹'+Number(t.amount).toLocaleString('en-IN'),'Transaction · '+nice(t.date)));
+  list('card').filter(c=>has(c.name,c.holder,String(c.number||'').slice(-4))).forEach(c=>add(c.id,'💳',c.name,'Card'));
+  list('bank').filter(b=>has(b.name,b.holder,String(b.number||'').slice(-4),b.ifsc,b.branch,b.upi)).forEach(b=>add(b.id,'🏦',b.name,'Bank account'));
+  list('pw').filter(r=>has(r.name,r.site,r.user)).forEach(r=>add(r.id,'🔑',r.name,'Password'));
+  list('note').filter(r=>has(r.name,r.text,...(r.pairs||[]).map(x=>x[0]),...(r.open?(r.pairs||[]).filter(x=>!SECRET.test(x[0])).map(x=>x[1]):[]))).forEach(r=>add(r.id,'📝',r.name,'Other details'));
+  list('contact').filter(c=>has(c.name,c.phone,c.note)).forEach(c=>add(c.id,'👤',c.name,'Temp contact'));
+  list('doc').filter(d=>has(d.name,d.dtype,...(d.access==='none'?(d.fields||[]).map(x=>x[1]):[]))).forEach(d=>add(d.id,'📄',d.name,'Document · '+d.dtype));
+  for(const [type,e,label] of [['event','📅','Event'],['remind','⏰','Reminder'],['todo','✅','To-do'],['goal','🎯','Savings goal'],['trip','🧳','Trip'],['loan','🤝','Lent / borrowed'],['rec','🔁','Recurring'],['holiday','🇮🇳','Holiday']])
+    list(type).filter(r=>has(r.title,r.name,r.memo,r.kind)).forEach(r=>add(r.id,e,r.title||r.name,label));
+  return out;
+}
+function openHit(id){
+  const r=items[id];if(!r||r.del)return;
+  const vault=t=>{vaultTab=t;show('vault')};
+  ({tx:()=>txForm(r),card:()=>{show('cards');cardDetail(r)},bank:()=>show('cards'),pw:()=>vault('pw'),note:()=>vault('note'),contact:()=>vault('contact'),
+    doc:()=>docGate(r,askView,()=>viewDoc(r)),event:()=>eventForm(r),remind:()=>remindForm(r),todo:()=>todoForm(r),goal:()=>goalForm(r),
+    trip:()=>{view='trips';tripId=id;show('tx')},loan:()=>{view='list';filter='loan';show('tx')},rec:()=>{view='rec';show('tx')},holiday:()=>{show('cal');holidaysView()}})[r.type]();
+}
+function search(text){
+  const q=text.trim().toLowerCase(), box=$('#found');
+  box.hidden=!q;$('#hbody').hidden=!!q;if($('#fab'))$('#fab').hidden=!!q;
+  if(!q){box.innerHTML='';return}
+  const all=hits(q);
+  box.innerHTML=all.slice(0,60).map(h=>`<div class="box row" data-hit="${esc(h.id)}"><div class="ico">${esc(h.e)}</div><div class="grow"><b>${esc(h.name)}</b><div class="mute">${esc(h.type)}</div></div><span class="mute">›</span></div>`).join('')||'<p class="mute">Nothing found.</p>';
+  on('[data-hit]',el=>openHit(el.dataset.hit));
+}
 function home(){
+  if(expireContacts())save();
   const month=today().slice(0,7), tx=list('tx'), m=tx.filter(t=>t.date.startsWith(month)), tot=d=>spent(m.filter(t=>t.dir===d));
   const trend=[5,4,3,2,1,0].map(i=>{const k=iso(new Date(+month.slice(0,4),+month.slice(5)-1-i,1)).slice(0,7);return spent(tx.filter(t=>t.dir==='out'&&t.date.startsWith(k)))});
   const h=new Date().getHours(), hi=h<12?'Morning':h<17?'Afternoon':'Evening';
   const byCat={};m.filter(t=>t.dir==='out').forEach(t=>(byCat[catName(t)]||=[]).push(t));
   const top=Object.entries(byCat).map(([n,a])=>({n,v:spent(a),e:emo(a[0])})).sort((a,b)=>b.v-a.v), max=top[0]?.v||0;
-  const budgets=list('budget').filter(b=>+b.amount>0);
   const dues=list('card').filter(c=>c.kind!=='Debit'&&c.due).map(c=>({c,...billing(c)})).filter(x=>x.left>0).sort((a,b)=>a.due.localeCompare(b.due));
   const trip=activeTrip(), dueRec=list('rec').filter(r=>!r.paused&&r.next<=today());
   const now=today(), todays=entries(now,now), open=list('todo').filter(x=>x.date<=now&&(!x.done||x.date===now)), soon=alerts().filter(a=>a.date!==now).slice(0,5);
@@ -13042,6 +13145,7 @@ function home(){
   const bits=[`☀️ Spent today ₹${spent(tx.filter(t=>t.dir==='out'&&t.date===now)).toLocaleString('en-IN')}`,...[...todays,...soon].slice(0,4).map(e=>`${e.e} ${e.t}`)].map(x=>`<span>${x}</span>`).join('');
   app.innerHTML=`<div class="top"><div class="grow"><b class="hi">Good<br>${hi}</b></div><button class="round" id="eye" aria-label="Hide amounts">${ic('eye')}</button><button class="round pill" id="sy">${ic('gear')}<span>Settings</span></button></div>
   <label class="litesw"><span>🍃 Lite mode</span><input type="checkbox" id="lite" ${localStorage.getItem(K.lite)?'checked':''}><i></i></label>
+  <input id="sq" type="search" placeholder="🔍 Search everything" autocomplete="off" aria-label="Search everything"><div id="found" hidden></div><div id="hbody">
   <div class="ticker"><div>${bits}${bits}</div></div>
   ${quiet>=10?`<div class="box warn"><b>⚠️ No sync for ${quiet} days.</b> This device erases itself after day 15. Sync now, and save a backup.<button id="wb">Save backup</button></div>`:quiet>=3?`<div class="box" data-go="sync">🔄 <b>No sync for ${quiet} days.</b> Sync your devices and save a backup.</div>`:''}
   <div class="hero"><small>Spent this month</small><div class="total">${money(tot('out'))}</div>${spark(trend)}<div class="two one"><div>Saved<b>${money(tot('save'))}</b></div></div></div>
@@ -13054,8 +13158,8 @@ function home(){
   ${list('goal').length?'<h2>Savings goals</h2>'+goalCards():''}
   ${soon.length?'<h2>Coming up</h2><div class="box">'+soon.map(tl).join('')+'</div>':''}
   ${top.length?'<h2>Where it went</h2><div class="box">'+top.slice(0,8).map(c=>`<div class="row"><span>${esc(c.e)} ${esc(c.n)}</span><b>${money(c.v)}</b></div>${bar(c.v,max)}`).join('')+'</div>':''}
-  ${budgets.length?'<h2>Budgets</h2><div class="box">'+budgets.map(b=>{const v=spent(byCat[b.name]||[]);return `<div class="row"><span>${esc(b.name)}</span><span class="${v>=b.amount*.8?'red':'mute'}">${money(v)} of ${money(b.amount)}${v>b.amount?' ⚠️ over':v>=b.amount*.8?' ⚠️ close':''}</span></div>${bar(v,+b.amount,true)}`}).join('')+'</div>':''}
-  <h2>Recent</h2>${[...tx].sort((a,b)=>b.date.localeCompare(a.date)||b.at-a.at).slice(0,5).map(txRow).join('')||'<p class="mute">Tap + to add your first transaction.</p>'}${fab()}`;
+  <h2>Recent</h2>${[...tx].sort((a,b)=>b.date.localeCompare(a.date)||b.at-a.at).slice(0,5).map(txRow).join('')||'<p class="mute">Tap + to add your first transaction.</p>'}</div>${fab()}`;
+  $('#sq').oninput=e=>search(e.target.value);
   on('#eye',()=>document.body.classList.toggle('hide'));on('#sy',()=>show('sync'));on('[data-go]',()=>show('sync'));
   on('#wb',()=>{show('sync');$('#exp').click()});
   on('[data-q]',el=>({plus:()=>txForm(),goal:goalsView,cal:()=>show('cal'),bell:alertsView})[el.dataset.q]());
@@ -13165,7 +13269,7 @@ function recForm(r,asEmi){
       delete o.kc;put({...o,dir,cat,day:+o.next.slice(8),id,type:'rec',at:stamp(id)})},
     r&&(()=>remove(r.id)));
   const toggle=()=>{const on_=new FormData(f).get('emi')==='1';$('.emi',f).hidden=!on_;$('.nonemi',f).hidden=on_};
-  toggle();f.onchange=toggle;
+  toggle();f.onchange=toggle;addShare(f,r);
 }
 const finished=r=>!!(r.emi&&r.total&&r.done>=r.total);
 function recView(){
@@ -13191,8 +13295,8 @@ function txView(){
   if(view==='ins'){app.innerHTML=`<h1>📊 Insights</h1>${viewSwitch()}<div id="rows"></div>`;on('[data-v]',el=>{view=el.dataset.v;txView()});insights();return}
   const chips={all:'All',out:'💸 Spent',save:'🛡️ Savings',loan:'🤝 Lent'};
   app.innerHTML=`<h1>🧾 Transactions</h1>${viewSwitch()}<div class="filters">${Object.entries(chips).map(([k,v])=>`<button class="sm ${filter===k?'':'alt'}" data-f="${k}">${v}</button>`).join('')}</div>
-  <input id="q" placeholder="🔍 Search" value="${esc(query)}"><button class="sm alt" id="cats">🏷️ Categories & budgets</button><div id="rows"></div>${filter==='loan'?'':fab()}`;
-  on('[data-v]',el=>{view=el.dataset.v;txView()});on('[data-f]',el=>{filter=el.dataset.f;txView()});on('#cats',catView);on('#fab',()=>txForm());
+  <input id="q" placeholder="🔍 Search" value="${esc(query)}"><div id="rows"></div>${filter==='loan'?'':fab()}`;
+  on('[data-v]',el=>{view=el.dataset.v;txView()});on('[data-f]',el=>{filter=el.dataset.f;txView()});on('#fab',()=>txForm());
   $('#q').oninput=e=>{query=e.target.value;rows()};
   rows();
 }
@@ -13239,9 +13343,10 @@ const radios=(name,opts,sel,type='radio')=>`<div class="chips">${opts.map(([v,l]
 
 function loanForm(dir,r){
   const v=r||{date:today()};
-  page((dir==='gave'?'🤝 Money given':'🙏 Money borrowed'),inp("Friend's name",'name',v.name,'required')+inp('Amount (₹)','amount',v.amount,'type="number" step="0.01" min="0.01" required')+inp('Date','date',v.date,'type="date" required')+area('Note','memo',v.memo),
+  const f=page((dir==='gave'?'🤝 Money given':'🙏 Money borrowed'),inp("Friend's name",'name',v.name,'required')+inp('Amount (₹)','amount',v.amount,'type="number" step="0.01" min="0.01" required')+inp('Date','date',v.date,'type="date" required')+area('Note','memo',v.memo),
     o=>{const id=r?.id||uid();put({...o,dir,id,type:'loan',at:stamp(id)})},
     r&&(()=>{list('pay').filter(p=>p.loan===r.id).forEach(p=>remove(p.id));remove(r.id)}));
+  addShare(f,r);
 }
 
 function txForm(r,forTrip){
@@ -13268,6 +13373,7 @@ function txForm(r,forTrip){
       if(o.paid==='friend'&&(!o.payer||o.payer==='Me'))o.paid='cash';
       put({...o,id,type:'tx',emoji:cats(o.dir).find(c=>c.name===o.cat)?.emoji||r?.emoji||'📌',made:r?.made||Date.now(),at:stamp(id)});
     }, r&&(()=>remove(r.id)));
+  addShare(f,r);
   const get=()=>Object.fromEntries(new FormData(f));
   const fill=()=>{
     const d=get().dir, names=cats(d).map(c=>[c.name,c.emoji]), sel=get().cat||v.cat||'';
@@ -13294,17 +13400,6 @@ function txForm(r,forTrip){
   f.onchange=e=>{if(e.target.name==='dir'){fill();split();goal()}if(e.target.name==='trip')split();hint()};f.oninput=hint;
 }
 
-function catView(){
-  const budget=n=>items['b-'+n]&&!items['b-'+n].del?items['b-'+n].amount:'';
-  app.innerHTML=`<h1>🏷️ Categories</h1><button class="alt" id="back">← Back</button>`+Object.entries(KINDS).filter(x=>x[0]!=='in').map(([k,x])=>`<h2>${x[1]} ${x[0]}</h2><div class="box">${cats(k).map(c=>`<div class="row"><span class="grow">${esc(c.emoji)} ${esc(c.name)}</span>${k==='out'?`<input data-b="${esc(c.name)}" type="number" min="0" placeholder="Budget ₹" value="${esc(budget(c.name))}" style="width:120px">`:''}<button class="sm alt" data-del="${esc(c.id)}">✕</button></div>`).join('')}
-  <div class="row"><input data-e="${k}" placeholder="😀" maxlength="4" style="width:70px"><input data-n="${k}" placeholder="New category"><button class="sm" data-add="${k}">Add</button></div></div>`).join('');
-  on('#back',()=>show(tab));
-  on('[data-del]',async el=>{if(confirm('Delete this category? Old transactions keep its name.')){remove(el.dataset.del);await save();catView()}});
-  on('[data-add]',async el=>{const k=el.dataset.add,name=$(`[data-n="${k}"]`).value.trim();if(!name)return;const id=`c-${k}-${name}`;
-    put({id,type:'cat',kind:k,name,emoji:$(`[data-e="${k}"]`).value.trim()||'📌',at:stamp(id)});await save();catView()});
-  $$('[data-b]',app).forEach(i=>i.onchange=async()=>{const id='b-'+i.dataset.b;put({id,type:'budget',name:i.dataset.b,amount:i.value,at:stamp(id)});await save()});
-}
-
 /* ---------- secrets ---------- */
 function askPass(then){
   modal.hidden=false;
@@ -13329,6 +13424,42 @@ const PINS=['atmpin','upipin','otherpin'];
 // editing shows the PINs in the boxes, so an open entry with a PIN still asks
 const editGuard=(r,then)=>r.open&&PINS.some(k=>r[k])?askView(then):guard(r,then);
 const fieldInputs=(t,v)=>FIELDS[t].map(([k,l,s])=>k==='memo'||k==='text'?area(l,k,v[k]):inp(l,k,v[k],(k==='name'?'required ':'')+(s?'class="sec" autocapitalize="off" spellcheck="false"':''))).join('');
+const SECRET=/pin(?!g)\b|\bpin|cvv|cvc|passw|passc|passph|\bpass\b|pwd|\botp\b|secret/i;
+function copyText(btn,t){
+  if(/^[\d\s-]{8,}$/.test(t))t=t.replace(/[\s-]/g,'');
+  const done=()=>{btn.textContent='✅';setTimeout(()=>btn.textContent='📋',1200)};
+  const old=()=>{const i=document.createElement('textarea');i.value=t;document.body.appendChild(i);i.select();const ok=document.execCommand('copy');i.remove();ok?done():alert('Could not copy')};
+  navigator.clipboard?navigator.clipboard.writeText(t).then(done,old):old();
+}
+/* what goes into a shared message. PINs, CVVs and passwords are never part of it. */
+function shareText(r){
+  const L=[], add=(k,v)=>{if(v!==undefined&&v!==null&&String(v)!=='')L.push(k?`${k}: ${v}`:String(v))}, rs=n=>'₹'+Number(n||0).toLocaleString('en-IN'), on_=d=>d?nice(d):'';
+  if(FIELDS[r.type]){
+    FIELDS[r.type].filter(f=>!f[2]).forEach(([k,l])=>add(k==='name'||k==='text'?'':l,r[k]));
+    (r.pairs||[]).filter(([n])=>!SECRET.test(n)).forEach(([n,v])=>add(n,v));
+    if(r.remindOn)add(r.remindWhat||'Reminder',on_(r.remindOn));
+  }else if(r.type==='contact'){add('',r.name);add('Phone',r.phone);add('Note',r.note)}
+  else if(r.type==='doc'){add('',r.name);add('Type',r.dtype);(r.fields||[]).filter(([n])=>!SECRET.test(n)).forEach(([n,v])=>add(n,v));add('Expires',on_(r.expiry))}
+  else if(r.type==='tx'){add('',r.title||catName(r));add('Amount',rs(r.amount));add('Category',catName(r));add('Date',on_(r.date));add('Paid with',paidName(paidId(r)));add('Note',r.memo)}
+  else if(r.type==='loan'){add('',r.dir==='gave'?'Money I gave '+r.name:'Money I borrowed from '+r.name);add('Amount',rs(r.amount));add('Date',on_(r.date));add('Left',rs(balance(r)));add('Note',r.memo)}
+  else if(r.type==='goal'){add('',r.name);add('Target',rs(r.target));add('Saved',rs(saved_(r)));add('By',on_(r.date))}
+  else if(r.type==='rec'){add('',r.name);add('Amount',rs(r.amount));add('Repeats',FREQ[r.freq]);add('Next',on_(r.next));add('Paid with',paidName(r.paid))}
+  else{add('',r.title||r.name);add('Type',r.kind);add('Date',on_(r.date));add('Time',r.time);add('Note',r.memo)}
+  return L.join('\n');
+}
+function shareOut(r){
+  const text=shareText(r);
+  const copy=()=>navigator.clipboard?.writeText(text).then(()=>alert('Copied. Paste it wherever you want to send it.'),()=>alert(text));
+  if(navigator.share)navigator.share({text}).catch(e=>{if(e.name!=='AbortError')copy()});else copy()||alert(text);
+}
+const shareBtn=id=>`<button class="sm alt" data-share="${esc(id)}">📤 Share</button>`;
+// same unlock as looking at it
+const bindShare=()=>on('[data-share]',el=>{const r=items[el.dataset.share], go=()=>shareOut(items[r.id]);['card','bank','pw','note'].includes(r.type)?guard(r,go):go()});
+function addShare(f,r){
+  if(!r)return;
+  $('#x',f).insertAdjacentHTML('beforebegin','<button type="button" class="alt" id="shr">📤 Share</button>');
+  $('#shr',f).onclick=()=>shareOut(items[r.id]);
+}
 function reveal(el){
   const d=el.nextElementSibling;
   if(!d.hidden){d.hidden=true;d.innerHTML='';el.textContent='👁️ Show details';return}
@@ -13336,16 +13467,11 @@ function reveal(el){
   guard(rec,()=>{
     const r=items[el.dataset.show];if(!r)return;
     // copy buttons for ordinary details only, never PINs, CVVs or passwords
-    const secret=/pin|cvv|cvc|pass|pwd|otp|secret/i, copy=[];
+    const secret=SECRET, copy=[];
     const line=(label,value,ok)=>`<div class="kv"><div class="grow"><span class="mute">${esc(label)}:</span> ${esc(value)}</div>${ok?`<button type="button" class="cp" data-cp="${copy.push(String(value))-1}" aria-label="Copy ${esc(label)}">📋</button>`:''}</div>`;
     d.innerHTML=FIELDS[r.type].filter(f=>f[0]!=='name'&&r[f[0]]).map(f=>r.open&&PINS.includes(f[0])?`<div class="kv"><div class="grow"><span class="mute">${esc(f[1])}:</span> <span>••••</span></div><button type="button" class="sm alt" data-pin="${f[0]}">🔒 Show</button></div>`:line(f[1],r[f[0]],!f[2])).join('')+(r.pairs||[]).map(([n,v])=>line(n,v,v&&!secret.test(n))).join('')+(r.remindOn?`<div>⏰ ${nice(r.remindOn)}: ${esc(r.remindWhat||r.name)}</div>`:'')+docChips(docLinks('note',r.id));
     $$('[data-doc]',d).forEach(x=>x.onclick=()=>{const doc=items[x.dataset.doc];docGate(doc,askView,()=>viewDoc(doc))});
-    $$('[data-cp]',d).forEach(x=>x.onclick=()=>{
-      let t=copy[x.dataset.cp];if(/^[\d\s-]{8,}$/.test(t))t=t.replace(/[\s-]/g,'');
-      const done=()=>{x.textContent='✅';setTimeout(()=>x.textContent='📋',1200)};
-      const old=()=>{const i=document.createElement('textarea');i.value=t;document.body.appendChild(i);i.select();const ok=document.execCommand('copy');i.remove();ok?done():alert('Could not copy')};
-      navigator.clipboard?navigator.clipboard.writeText(t).then(done,old):old();
-    });
+    $$('[data-cp]',d).forEach(x=>x.onclick=()=>copyText(x,copy[x.dataset.cp]));
     $$('[data-pin]',d).forEach(b=>b.onclick=()=>askView(()=>{if(!b.isConnected)return;b.previousElementSibling.lastElementChild.textContent=r[b.dataset.pin];b.remove()}));
     d.hidden=false;el.textContent='🙈 Hide details';
     setTimeout(()=>{d.hidden=true;d.innerHTML='';el.textContent='👁️ Show details'},20000);
@@ -13358,8 +13484,8 @@ const last4=n=>n?'•••• '+String(n).replace(/\s/g,'').slice(-4):'••�
 function cardsView(){
   app.innerHTML=`<h1>💳 Cards & banks</h1><button id="c">+ Add card</button><button id="b" class="alt">+ Add bank account</button><br><br>`+
   list('card').map(c=>`<div class="cc" style="${grad(c.id)}" data-card="${esc(c.id)}"><div class="row"><b>${esc(c.name)}</b><span>${esc(c.kind||'Credit')}</span></div><div class="num">${esc(last4(c.number))}</div><div class="mute">${esc(c.holder)}</div></div>`).join('')+
-  list('bank').map(r=>`<div class="box"><div class="row"><b>🏦 ${esc(r.name)}</b><span class="mute">${esc(last4(r.number))}</span></div><button class="sm alt" data-show="${esc(r.id)}">👁️ Show details</button><div hidden></div><button class="sm alt" data-bank="${esc(r.id)}">Edit</button></div>`).join('');
-  on('#c',()=>cardForm());on('#b',()=>simpleForm('bank'));on('[data-show]',reveal);
+  list('bank').map(r=>`<div class="box"><div class="row"><b>🏦 ${esc(r.name)}</b><span class="mute">${esc(last4(r.number))}</span></div><button class="sm alt" data-show="${esc(r.id)}">👁️ Show details</button><div hidden></div><button class="sm alt" data-bank="${esc(r.id)}">Edit</button>${shareBtn(r.id)}</div>`).join('');
+  on('#c',()=>cardForm());on('#b',()=>simpleForm('bank'));on('[data-show]',reveal);bindShare();
   on('[data-bank]',el=>{const r=items[el.dataset.bank];editGuard(r,()=>simpleForm('bank',r))});
   on('[data-card]',el=>cardDetail(items[el.dataset.card]));
 }
@@ -13376,10 +13502,10 @@ function cardDetail(c){
     waiver=`<div class="box"><b>🎟️ Annual fee waiver</b><div>${money(v)} of ${money(c.waiver)}</div>${bar(v,+c.waiver)}</div>`}
   const month=round(tx.filter(t=>t.date.startsWith(now.slice(0,7))).reduce((s,t)=>s+by[t.id],0));
   app.innerHTML=`<button class="alt" id="back">← Cards</button><div class="cc" style="${grad(c.id)}"><b>${esc(c.name)}</b><div class="num">${esc(last4(c.number))}</div><div class="mute">${esc(c.kind||'Credit')} · ${esc(c.holder)}</div></div>
-  <div class="box"><button class="alt" data-show="${esc(c.id)}">👁️ Show details</button><div hidden></div><button class="alt" id="edit">✏️ Edit card & cashback rules</button></div>
+  <div class="box"><button class="alt" data-show="${esc(c.id)}">👁️ Show details</button><div hidden></div><button class="alt" id="edit">✏️ Edit card & cashback rules</button><button class="alt" data-share="${esc(c.id)}">📤 Share card</button></div>
   <div class="box"><div>💸 Estimated cashback this calendar month: <b>${money(month)}</b></div>${c.kind!=='Debit'?`<div>🧾 This cycle (to ${nice(b.end)}): <b>${money(b.current)}</b></div>${b.billed?`<div>📅 Last bill ${money(b.billed)}${b.due?', due '+nice(b.due):''}<br>${b.left?`Left to pay: <b>${money(b.left)}</b><button class="sm" data-pay="${esc(c.id)}">Mark paid</button>`:'✅ Paid'}</div>`:''}${list('bill').filter(x=>x.card===c.id).sort((a,z)=>z.date.localeCompare(a.date)).slice(0,3).map(x=>`<div class="row mute"><span>Paid ${money(x.amount)} on ${nice(x.date)}</span><button class="sm alt" data-unbill="${esc(x.id)}">✕</button></div>`).join('')}${+c.limit?`<div>Estimated limit used: ${money(b.used)} of ${money(c.limit)}</div>${bar(b.used,+c.limit,true)}`:''}`:''}</div>
   ${waiver}${rules?'<h2>🎁 Cashback</h2>'+rules:''}<h2>Recent on this card</h2>${tx.slice(-8).reverse().map(t=>txRow(t)+`<div class="mute" style="margin:-6px 6px 10px">Cashback ${money(by[t.id])}</div>`).join('')||'<p class="mute">Nothing yet.</p>'}`;
-  on('#back',()=>show('cards'));on('[data-show]',reveal);on('[data-pay]',()=>payBill(c));on('[data-unbill]',async el=>{if(confirm('Remove this payment?')){remove(el.dataset.unbill);await save();cardDetail(items[c.id])}});on('#edit',()=>editGuard(c,()=>cardForm(items[c.id])));on('[data-tx]',el=>txForm(items[el.dataset.tx]));
+  on('#back',()=>show('cards'));on('[data-show]',reveal);bindShare();on('[data-pay]',()=>payBill(c));on('[data-unbill]',async el=>{if(confirm('Remove this payment?')){remove(el.dataset.unbill);await save();cardDetail(items[c.id])}});on('#edit',()=>editGuard(c,()=>cardForm(items[c.id])));on('[data-tx]',el=>txForm(items[el.dataset.tx]));
   window.scrollTo(0,0);
 }
 const PERIODS=[['month','Calendar month'],['cycle','Billing cycle'],['quarter','Quarter'],['year','Year']];
@@ -13423,11 +13549,50 @@ function simpleForm(type,r){
     r&&(()=>remove(r.id)));
   if(type==='note')$('#more').onclick=()=>$('#pairs').insertAdjacentHTML('beforeend',pairRow());
 }
+let vaultTab='pw';
+/* an expired contact is deleted for good. Its marker is dated just after the last edit, so a later "Extend" on the other phone still wins. */
+function expireContacts(){
+  const gone=list('contact').filter(c=>c.until&&c.until<=Date.now());
+  gone.forEach(c=>put({id:c.id,type:'contact',del:true,at:c.at+1}));
+  return gone.length;
+}
+const KEEPFOR=[['1','1 day'],['3','3 days'],['7','1 week'],['date','Until a date I pick']];
+const untilOf=(o,from)=>o.keep==='date'?new Date(D(o.on).setHours(23,59,59,0)).getTime():from+(+o.keep)*DAY;
+const keepFields=on_=>choose(on_?'Extend by':'Keep for','keep',KEEPFOR,'1')+`<div id="ondate" hidden>${inp('Keep until','on',today(),`type="date" min="${today()}"`)}</div>`;
+const bindKeep=f=>{f.keep.addEventListener('change',()=>{$('#ondate',f).hidden=f.keep.value!=='date'})};
+function waNumber(n){let d=String(n).replace(/\D/g,'');if(String(n).trim().startsWith('+'))return d;d=d.replace(/^00/,'');if(d.length===11&&d[0]==='0')d=d.slice(1);return d.length===10?'91'+d:d}
+const timeLeft=u=>{const h=Math.ceil((u-Date.now())/36e5);return h<24?h+' h left':Math.ceil(h/24)+' days left'};
+function contactForm(r){
+  const id=r?.id||uid(), v=r||{};
+  const f=page(r?'Edit contact':'Add temporary contact',inp('Name','name',v.name,'required')+inp('Phone number','phone',v.phone,'type="tel" required placeholder="10 digits, or +country code"')+(r?'':keepFields())+area('Note','note',v.note),
+    o=>{
+      if(!/\d{3}/.test(o.phone)){alert('Enter a phone number');return false}
+      const until=r?items[id].until:untilOf(o,Date.now());delete o.keep;delete o.on;
+      put({...o,until,id,type:'contact',at:stamp(id)});vaultTab='contact';
+    },r&&(()=>remove(r.id)));
+  if(!r)bindKeep(f);
+}
+function extendForm(r){
+  const f=page('Extend: '+r.name,`<div class="mute">Now kept until ${nice(iso(new Date(r.until)))}.</div>`+keepFields(true),
+    o=>{const c=items[r.id];if(!c||c.del)return;put({...c,until:Math.max(c.until,untilOf(o,Math.max(Date.now(),c.until))),at:stamp(r.id)})});
+  bindKeep(f);
+}
+const contactCard=c=>{const n=waNumber(c.phone), tel=(String(c.phone).trim().startsWith('+')?'+':'')+String(c.phone).replace(/\D/g,'');
+  return `<div class="box"><div class="row"><div class="grow"><b>👤 ${esc(c.name)}</b><div class="mute">${esc(c.phone)}${c.note?' · '+esc(c.note):''}</div></div><span class="mute">${timeLeft(c.until)}</span></div>
+  <div class="duo"><a class="btn" href="https://wa.me/${n}" target="_blank" rel="noopener noreferrer">💬 WhatsApp</a><a class="btn" href="tel:${tel}">📞 Call</a></div>
+  <button class="sm alt" data-ext="${esc(c.id)}">⏳ Extend</button><button class="sm alt" data-con="${esc(c.id)}">Edit</button>${shareBtn(c.id)}</div>`};
 function vaultView(){
-  const card=r=>`<div class="box"><div class="row"><b>${r.type==='pw'?'🔑':'📝'} ${esc(r.name)}</b></div><button class="sm alt" data-show="${esc(r.id)}">👁️ Show details</button><div hidden></div><button class="sm alt" data-edit="${esc(r.id)}">Edit</button></div>`;
-  app.innerHTML=`<h1>🔐 Vault</h1><h2>Passwords</h2><button id="pw">+ Add password</button>${list('pw').map(card).join('')}<h2>Other details</h2><button id="nt">+ Add detail</button>${list('note').map(card).join('')}`;
-  on('#pw',()=>simpleForm('pw'));on('#nt',()=>simpleForm('note'));on('[data-show]',reveal);
+  if(expireContacts())save();
+  const card=r=>`<div class="box"><div class="row"><b>${r.type==='pw'?'🔑':'📝'} ${esc(r.name)}</b></div><button class="sm alt" data-show="${esc(r.id)}">👁️ Show details</button><div hidden></div><button class="sm alt" data-edit="${esc(r.id)}">Edit</button>${shareBtn(r.id)}</div>`;
+  const TAB={pw:['Saved passwords','No passwords saved yet.'],note:['Saved details','No details saved yet.'],contact:['Temp contacts','No temporary contacts.']};
+  const all=list(vaultTab).sort((a,b)=>vaultTab==='contact'?a.until-b.until:String(a.name).localeCompare(b.name));
+  app.innerHTML=`<h1>🔐 Vault</h1><div class="mute">Add</div><div class="trio3"><button id="pw">🔑 Password</button><button id="nt">📝 Other details</button><button id="ct">👤 Contact</button></div>
+  <div class="switch vault">${Object.entries(TAB).map(([k,[l]])=>`<button class="${k===vaultTab?'on':''}" data-vt="${k}">${l} (${list(k).length})</button>`).join('')}</div>
+  ${all.map(vaultTab==='contact'?contactCard:card).join('')||`<p class="mute">${TAB[vaultTab][1]}</p>`}`;
+  on('#pw',()=>{vaultTab='pw';simpleForm('pw')});on('#nt',()=>{vaultTab='note';simpleForm('note')});on('#ct',()=>contactForm());
+  on('[data-vt]',el=>{vaultTab=el.dataset.vt;vaultView()});on('[data-show]',reveal);bindShare();
   on('[data-edit]',el=>{const r=items[el.dataset.edit];guard(r,()=>simpleForm(r.type,r))});
+  on('[data-con]',el=>contactForm(items[el.dataset.con]));on('[data-ext]',el=>extendForm(items[el.dataset.ext]));
 }
 
 /* ---------- sync, backup, settings ---------- */
@@ -13442,21 +13607,21 @@ function csv(){
   return '\ufeff'+[['Date','Type','Category','What for','Amount','My share','Trip','Paid with','Note'],...rows].map(r=>r.map(q).join(',')).join('\r\n');
 }
 function syncView(){
-  app.innerHTML=`<button class="sm alt" id="home">← Home</button><h1>⚙️ Settings</h1><div class="box">One phone taps <b>Show</b>, the other taps <b>Scan</b>. Then swap, so both are up to date. Both need the same passphrase.
+  app.innerHTML=`<button class="sm alt" id="home">← Home</button><h1>⚙️ Settings</h1><div class="box"><b>📶 Hotspot sync</b><div class="mute">Both phones on one phone's hotspot, or the same Wi-Fi. One scan each way, documents included.</div><button id="hs">Start hotspot sync</button></div><div class="box">One phone taps <b>Show</b>, the other taps <b>Scan</b>. Then swap, so both are up to date. Both need the same passphrase.
   <div class="mute">Last received: ${esc(meta.last||'never')}</div>
   ${others().length>1?`<label>Send to<select id="target">${others().map(d=>`<option value="${esc(d.id.slice(4))}">${esc(d.name)}</option>`).join('')}</select></label>`:''}<button class="alt" id="devs">📱 My devices (${devices().length} of 4)</button><button id="send">📤 Show new changes (QR)</button><button id="recv">📷 Scan other phone</button><button class="alt" id="all">Send everything (QR)</button></div>
   <div class="box"><b>📝 Sync by encrypted text</b><div class="mute">Send it to the other phone through any app, then delete the message.</div><button id="tsend">Create sync text</button><label class="chk"><input type="checkbox" id="tall"> Include everything, not only changes</label>
   <textarea id="tin" rows="3" placeholder="Paste sync text from the other phone here"></textarea><button class="alt" id="tapply">Apply pasted text</button><label class="file">📨 Open a sync file<input type="file" id="tfile" hidden></label></div><div id="out"></div>
   <div class="box"><b>💾 Backup</b><button class="alt" id="exp">Save encrypted backup</button><label class="file">📂 Restore / merge a backup<input type="file" id="imp" hidden></label>
   <button class="alt" id="docfile">📄 Send documents file</button><div class="mute">Documents are too big for QR. On the other device, open this file with Restore / merge a backup.</div><button class="alt" id="xl">📊 Export transactions for Excel</button><div class="mute">The Excel (CSV) file is not encrypted.</div></div>
-  <div class="box"><button class="alt" id="bioset">${localStorage.getItem(BIO)?'👆 Turn off biometric unlock':'👆 Turn on biometric unlock'}</button><div class="mute">Opens the app. Sensitive details and backups still ask for your passphrase.</div></div>
+  <div class="box"><button class="alt" id="pinset">🔢 ${localStorage.getItem(K.pin)?'Change PIN':'Set a 4-digit PIN'}</button>${localStorage.getItem(K.pin)?'<button class="alt" id="pinoff">Turn off PIN</button>':''}<button class="alt" id="bioset">${localStorage.getItem(BIO)?'👆 Turn off biometric unlock':'👆 Turn on biometric unlock'}</button><div class="mute">PIN and biometrics open the app and whatever is set to allow them. Passwords and backups still ask for your passphrase, and it is asked at least every 7 days.</div></div>
   <div class="box"><button class="alt" id="trash">♻️ Recently deleted</button><button class="alt red" id="erase">🧹 Erase test data</button><div class="mute">Erases this phone only. Do it on both phones before syncing again, or the entries come back.</div></div>
   <div class="box"><button class="alt" id="chg">🔑 Change passphrase</button><button class="alt" id="lock">🔒 Lock app</button></div>`;
-  on('#home',()=>show('home'));on('#devs',devicesView);on('#send',()=>sendQR(false));on('#all',()=>sendQR(true));on('#recv',scanQR);on('#lock',lockScreen);on('#chg',changePass);on('#trash',trashView);
+  on('#home',()=>show('home'));on('#hs',hotspotView);on('#devs',devicesView);on('#send',()=>sendQR(false));on('#all',()=>sendQR(true));on('#recv',scanQR);on('#lock',lockScreen);on('#chg',changePass);on('#trash',trashView);
   on('#erase',()=>askPass(async()=>{if(!confirm('Erase ALL entries on this phone? Save a backup first if unsure.'))return;const name=items['dev-'+meta.dev]?.name||'My phone';await fclear();items={};meta=newMeta();seed();register(name);localStorage.removeItem(K.synced);await save();alert('Erased on this phone. Erase your other devices too before syncing.');show('home')}));
   on('#tsend',()=>askPass(()=>textOut($('#tall').checked)));
   on('#tapply',()=>textIn($('#tin').value));
-  $('#tfile').onchange=async e=>{if(e.target.files[0])textIn(await e.target.files[0].text())};on('#bioset',()=>{if(localStorage.getItem(BIO)){localStorage.removeItem(BIO);syncView()}else bioOn()});
+  $('#tfile').onchange=async e=>{if(e.target.files[0])textIn(await e.target.files[0].text())};on('#pinset',()=>askPass(pinForm));on('#pinoff',()=>askPass(()=>{localStorage.removeItem(K.pin);syncView()}));on('#bioset',()=>{if(localStorage.getItem(BIO)){localStorage.removeItem(BIO);syncView()}else bioOn()});
   on('#exp',()=>askPass(async()=>saveLater('flowbook-backup-'+today()+'.txt',await bundle(true),()=>localStorage.setItem('mb.backup',Date.now()))));
   on('#docfile',()=>askPass(async()=>saveLater('flowbook-documents-'+today()+'.txt',await bundle(false))));
   on('#xl',()=>giveFile('flowbook-'+today()+'.csv',csv(),'text/csv'));
@@ -13477,7 +13642,7 @@ function changePass(){
     if(o.old!==pass){const m=failed();return alert(m)}
     if(o.a!==o.b)return alert('New passphrases do not match');
     const s=crypto.getRandomValues(new Uint8Array(16)), k=await derive(o.a,s);
-    salt=s;key=k;pass=o.a;localStorage.removeItem(BIO);await save();alert('Passphrase changed. Change it on the other phone too, then save a new backup.');show('sync');
+    salt=s;key=k;pass=o.a;localStorage.removeItem(BIO);localStorage.removeItem(K.pin);await save();alert('Passphrase changed. Change it on the other phone too, then save a new backup.');show('sync');
   };
 }
 /* records changed since the chosen device last confirmed, never echoing its own back */
@@ -13572,9 +13737,151 @@ async function textIn(text){
     const msg=await incoming(p);if(msg)alert(msg.text);
   }catch(e){alert('Could not open it. Check the whole text was copied and both phones use the same passphrase.')}
 }
+/* Hotspot sync: a direct connection between the two phones. Each shows one sealed code with its connection details, so only a phone with the same passphrase can answer. */
+function hotspotView(){
+  stop();
+  app.innerHTML=`<button class="sm alt" id="bk">← Settings</button><h1>📶 Hotspot sync</h1>
+  <div class="box" id="hintro">1. Turn on the hotspot on one phone and connect the other to it.<br>2. Open Flowbook on both and come to this screen.<br>3. Tap <b>Start</b> on one and <b>Join</b> on the other.<button id="hstart">Start (phone 1)</button><button class="alt" id="hjoin">Join (phone 2)</button></div>
+  <div class="box" id="hstep" hidden></div><div class="box" id="hqr" hidden></div><div class="cam" id="hcam" hidden><video playsinline muted></video></div><button id="hscan" hidden>Scan the other phone's code</button>`;
+  $('#bk').onclick=()=>show('sync');
+  $('#hstart').onclick=()=>hotStart().catch(hotFail);
+  $('#hjoin').onclick=()=>hotJoin().catch(hotFail);
+}
+const hsay=t=>{const b=$('#hstep');if(b){b.hidden=false;b.className='box';b.innerHTML=t;b.scrollIntoView({block:'nearest'})}};
+function hotFail(e){
+  const why=typeof e==='string'?e:e?.name==='NotAllowedError'?'The camera was not allowed. Allow it for this app and try again.':'Could not connect. Check both phones are on the same hotspot, or swap which phone is the hotspot.';
+  stop();hsay(`<b>❌ ${esc(why)}</b>`);if($('#hstep'))$('#hstep').className='box warn';
+  ['#hqr','#hcam','#hscan'].forEach(x=>{if($(x))$(x).hidden=true});
+}
+async function hotCamera(){
+  stop();busy=true;$('#hintro').hidden=true;
+  const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1280}}});
+  if(!$('#hcam')){s.getTracks().forEach(t=>t.stop());throw 'Cancelled.'}
+  stream=s;
+}
+const camOff=()=>{clearInterval(timer);timer=null;stream?.getTracks().forEach(t=>t.stop());stream=null};
+function hotPeer(){
+  const pc=new RTCPeerConnection({iceServers:[]}), me={pc,done:false,close(){clearTimeout(me.wait);pc.close()}};
+  pc.oniceconnectionstatechange=()=>{if(hot===me&&!me.done&&pc.iceConnectionState==='failed')hotFail()};
+  return hot=me;
+}
+const gathered=pc=>new Promise(ok=>{if(pc.iceGatheringState==='complete')return ok();const t=setTimeout(ok,4000);pc.addEventListener('icegatheringstatechange',()=>{if(pc.iceGatheringState==='complete'){clearTimeout(t);ok()}})});
+const hello=d=>({hs:d.type,sdp:d.sdp,dev:meta.dev,name:items['dev-'+meta.dev]?.name||meta.name||'New device',joining:!!meta.joining});
+async function hotCode(desc){
+  const text='HS1|'+await seal(hello(desc));
+  if(!$('#hqr'))return;
+  const q=qrcode(0,'L');q.addData(text);q.make();
+  $('#hqr').hidden=false;$('#hqr').innerHTML=q.createSvgTag({cellSize:4,margin:0,scalable:true});$('#hqr').dataset.code=text;$('#hqr').scrollIntoView();
+}
+async function hotRead(text,want){
+  let o;
+  try{o=await open_(text.slice(4))}catch(e){throw 'Could not open that code. Both phones need the same passphrase.'}
+  if(o.hs!==want)throw 'That is the wrong code. Start on one phone and Join on the other.';
+  if(o.dev===meta.dev)throw 'That came from this phone.';
+  const known=items['dev-'+o.dev]&&!items['dev-'+o.dev].del;
+  if(meta.joining&&o.joining)throw 'Both phones are waiting to be added. Use your existing phone.';
+  if(!meta.joining&&!known){
+    if(!o.joining)throw 'That phone is not one of your devices. Add it under My devices first.';
+    if(devices().length>=4)throw 'You already have 4 devices. Remove one first.';
+    if(!confirm(`Approve "${o.name}" as one of your devices?`))throw 'Not approved.';
+    register(o.name,o.dev);meta.peers[o.dev]={ack:0,got:0};await save();
+  }
+  return o;
+}
+async function hotScan(want,then){
+  $('#hcam').hidden=false;const v=$('#hcam video');v.srcObject=stream;await v.play();$('#hcam').scrollIntoView();
+  const c=document.createElement('canvas'),x=c.getContext('2d',{willReadFrequently:true});
+  timer=setInterval(()=>{
+    lastTouch=Date.now();
+    if(!v.videoWidth)return;
+    c.width=v.videoWidth;c.height=v.videoHeight;x.drawImage(v,0,0);
+    const hit=jsQR(x.getImageData(0,0,c.width,c.height).data,c.width,c.height);
+    if(!hit?.data.startsWith('HS1|'))return;
+    clearInterval(timer);timer=null;$('#hcam').hidden=true;
+    hotRead(hit.data,want).then(then).catch(hotFail);
+  },150);
+}
+async function hotStart(){
+  await hotCamera();const me=hotPeer(), pc=me.pc;
+  const ch=pc.createDataChannel('flowbook');let other=null;
+  hotWire(me,ch,()=>other);
+  await pc.setLocalDescription(await pc.createOffer());await gathered(pc);
+  await hotCode(pc.localDescription);
+  hsay('<b>Step 1.</b> Let phone 2 scan this code. Then tap the button below and scan the code it shows.');
+  me.answer=async o=>{other=o;await pc.setRemoteDescription({type:'answer',sdp:o.sdp});$('#hqr').hidden=true;hsay('Connecting…');me.wait=setTimeout(()=>{if(hot===me&&!me.done)hotFail()},25000)};
+  $('#hscan').hidden=false;
+  $('#hscan').onclick=()=>{$('#hscan').hidden=true;$('#hqr').hidden=true;hsay('Point at the code on phone 2.');hotScan('answer',me.answer).catch(hotFail)};
+}
+async function hotJoin(){
+  await hotCamera();
+  const me=hotPeer(), pc=me.pc;
+  me.offer=async o=>{
+    let ch=null;pc.ondatachannel=e=>{ch=e.channel;hotWire(me,ch,()=>o)};
+    await pc.setRemoteDescription({type:'offer',sdp:o.sdp});await pc.setLocalDescription(await pc.createAnswer());await gathered(pc);
+    await hotCode(pc.localDescription);camOff();
+    hsay('<b>Step 2.</b> Now let phone 1 scan this code, straight away.');
+  };
+  hsay('Point at the code on phone 1.');
+  await hotScan('offer',me.offer);
+}
+/* over the connection: records first, then any document files the other phone is missing */
+function hotWire(me,ch,peer){
+  const PART=16384;
+  let out=Promise.resolve(), inq=Promise.resolve(), head=null, parts=[], got=0, changed=0, files=0, mine=false, theirs=false;
+  ch.binaryType='arraybuffer';ch.bufferedAmountLowThreshold=262144;
+  const drain=()=>new Promise(ok=>{if(ch.bufferedAmount<1048576)return ok();ch.addEventListener('bufferedamountlow',ok,{once:true})});
+  const send=(msg,bytes)=>out=out.then(async()=>{
+    ch.send(JSON.stringify(bytes?{...msg,size:bytes.length}:msg));
+    for(let i=0;bytes&&i<bytes.length;i+=PART){await drain();ch.send(bytes.subarray(i,i+PART));lastTouch=Date.now()}
+  }).catch(()=>{if(hot===me&&!me.done)hotFail('The connection dropped. Try again.')});
+  const finish=()=>{
+    if(!mine||!theirs||me.done)return;me.done=true;clearTimeout(me.wait);
+    meta.joining=false;save();
+    hsay(`<b>✅ Both phones are up to date.</b><br>${changed} records and ${files} document file${files===1?"":"s"} received here.`);$('#hstep').className='box ok';
+    setTimeout(()=>{if(hot===me){hot=null;busy=false;me.close()}},1500);
+  };
+  const take=async(m,bytes)=>{
+    const o=peer();
+    if(m.k==='items'){
+      const p=await open_(dec.decode(bytes));
+      if(p.from!==o.dev)throw 'Unexpected data. Try again.';
+      changed=(await receive(p)).n;
+      send({k:'ack',upto:p.upto});
+      const need=[];for(const d of list('doc'))if(!await fget(d.id))need.push(d.id);
+      send({k:'want',ids:need});
+    }else if(m.k==='ack'){(meta.peers[o.dev]||={ack:0,got:0}).ack=m.upto;await save()}
+    else if(m.k==='want'){
+      for(const id of m.ids){const d=items[id];if(d?.type!=='doc'||d.del)continue;const f=await fget(id);if(f)send({k:'file',id},new Uint8Array(f))}
+      send({k:'sent'});
+    }else if(m.k==='file'){if(items[m.id]?.type==='doc'){await fput(m.id,bytes);files++;hsay(`Receiving documents… ${files}`)}}
+    else if(m.k==='sent'){send({k:'bye'});mine=true;finish()}
+    else if(m.k==='bye'){theirs=true;finish()}
+  };
+  const queue=(m,bytes)=>{inq=inq.then(()=>take(m,bytes)).catch(e=>{if(hot===me)hotFail(typeof e==='string'?e:'Sync stopped. Try again.')})};
+  ch.onmessage=e=>{
+    lastTouch=Date.now();
+    if(typeof e.data==='string'){
+      const m=JSON.parse(e.data);
+      if(!m.size)return queue(m);
+      if(m.size>20*1048576)return hotFail('Unexpected data. Try again.');
+      head=m;parts=[];got=0;return;
+    }
+    if(!head)return;
+    parts.push(new Uint8Array(e.data));got+=e.data.byteLength;
+    if(got>=head.size){queue(head,join(parts));head=null;parts=[]}
+  };
+  ch.onopen=async()=>{
+    camOff();clearTimeout(me.wait);
+    ['#hqr','#hcam','#hscan'].forEach(x=>{if($(x))$(x).hidden=true});
+    hsay('<b>Connected.</b> Syncing…');
+    me.wait=setTimeout(()=>{if(hot===me&&!me.done)hotFail('Sync took too long. Try again.')},600000);
+    send({k:'items'},enc.encode(await seal(payload(true,peer().dev))));
+  };
+  ch.onclose=()=>inq.then(()=>{if(hot===me&&!me.done)hotFail('The connection dropped. Try again.')});
+}
 function trashView(){
   stop();purge();
-  const TYPE={tx:'Transaction',card:'Card',bank:'Bank',pw:'Password',note:'Detail',loan:'Lent/borrowed',pay:'Repayment',trip:'Trip',settle:'Settlement',rec:'Recurring',bill:'Bill payment',cat:'Category',budget:'Budget',event:'Event',todo:'To-do',remind:'Reminder',goal:'Savings goal',device:'Device',doc:'Document'};
+  const TYPE={tx:'Transaction',card:'Card',bank:'Bank',pw:'Password',note:'Detail',loan:'Lent/borrowed',pay:'Repayment',trip:'Trip',settle:'Settlement',rec:'Recurring',bill:'Bill payment',cat:'Category',budget:'Budget',event:'Event',todo:'To-do',remind:'Reminder',goal:'Savings goal',device:'Device',doc:'Document',contact:'Contact',holiday:'Holiday'};
   const gone=Object.values(items).filter(r=>r.del&&r.old&&r.type!=='device').sort((a,b)=>b.at-a.at);
   app.innerHTML=`<h1>♻️ Recently deleted</h1><button class="alt" id="bk">← Back</button><div class="mute">Kept for 30 days.</div>`+gone.map(r=>`<div class="box row"><div class="grow"><b>${esc(r.old.name||r.old.title||r.old.cat||r.old.friend||TYPE[r.type])}</b><div class="mute">${TYPE[r.type]||''}${r.old.amount?' · ₹'+esc(r.old.amount):''} · deleted ${nice(iso(new Date(r.at)))}</div></div><button class="sm" data-un="${esc(r.id)}">Restore</button></div>`).join('')+(gone.length?'<button class="alt red" id="empty">Delete all forever</button>':'<p class="mute">Nothing here.</p>');
   on('#bk',()=>show('sync'));
@@ -13660,7 +13967,8 @@ const choose=(label,name,opts,cur)=>`<label>${label}<select name="${name}">${opt
 const REPEAT=[['','Does not repeat'],['month','Every month'],['quarter','Every quarter'],['year','Every year']];
 function planForm(type,r,title,body,fix){
   const id=r?.id||uid();
-  return page((r?'Edit ':'Add ')+title,body,o=>{if(fix)fix(o);put({...o,id,type,at:stamp(id)});if(o.date){sel=o.date;const d=D(o.date),n=new Date();shift=(d.getFullYear()-n.getFullYear())*12+d.getMonth()-n.getMonth()}},r&&(()=>remove(r.id)));
+  const f=page((r?'Edit ':'Add ')+title,body,o=>{if(fix)fix(o);put({...o,id,type,at:stamp(id)});if(o.date){sel=o.date;const d=D(o.date),n=new Date();shift=(d.getFullYear()-n.getFullYear())*12+d.getMonth()-n.getMonth()}},r&&(()=>remove(r.id)));
+  addShare(f,r);return f;
 }
 function eventForm(r){
   const v=r||{date:sel,before:1};
@@ -13676,20 +13984,35 @@ function remindForm(r){
   if(!r)f.kind.onchange=()=>{f.repeat.value=f.kind.value==='Birthday'?'year':'';f.before.value=f.kind.value==='Medicine refill'?'3,1':f.kind.value==='Birthday'?'7,1':'30,7,1'};
 }
 let sel=today(), shift=0;
+const FIXED={'01-26':'Republic Day','08-15':'Independence Day','10-02':'Gandhi Jayanti','12-25':'Christmas'};
+const holidaysOn=d=>[...(FIXED[d.slice(5)]?[FIXED[d.slice(5)]]:[]),...list('holiday').filter(h=>h.yearly?h.date.slice(5)===d.slice(5):h.date===d).map(h=>h.name)];
+const isRed=d=>[0,6].includes(D(d).getDay())||holidaysOn(d).length>0;
+function holidayForm(r){
+  const id=r?.id||uid(), v=r||{date:sel,yearly:'1'};
+  page(r?'Edit holiday':'Add holiday',inp('Holiday name','name',v.name,'required placeholder="e.g. Kannada Rajyotsava"')+inp('Date','date',v.date,'type="date" required')+`<label class="chk"><input type="checkbox" name="yearly" value="1" ${v.yearly?'checked':''}> Same date every year</label>`,
+    o=>{put({...o,id,type:'holiday',at:stamp(id)});sel=o.date;const d=D(o.date),n=new Date();shift=(d.getFullYear()-n.getFullYear())*12+d.getMonth()-n.getMonth()},r&&(()=>remove(r.id)));
+}
+function holidaysView(){
+  stop();
+  const own=list('holiday').sort((a,b)=>a.date.slice(5).localeCompare(b.date.slice(5)));
+  app.innerHTML=`<button class="sm alt" id="bk">← Calendar</button><h1>🇮🇳 Holidays</h1><button id="nh">+ Add my holiday</button><h2>Mine</h2>${own.map(h=>`<div class="box row" data-hol="${esc(h.id)}"><b>${esc(h.name)}</b><span class="mute">${h.yearly?D(h.date).toLocaleDateString('en-IN',{day:'numeric',month:'short'})+' every year':nice(h.date)}</span></div>`).join('')||'<p class="mute">None added.</p>'}
+  <h2>Already marked</h2><div class="box">${Object.entries(FIXED).map(([k,n])=>`<div class="row"><span class="holname">${n}</span><span class="mute">${D('2026-'+k).toLocaleDateString('en-IN',{day:'numeric',month:'short'})}</span></div>`).join('')}<div class="mute">Saturdays and Sundays are red too.</div></div>`;
+  on('#bk',()=>show('cal'));on('#nh',()=>holidayForm());on('[data-hol]',el=>holidayForm(items[el.dataset.hol]));
+}
 function calView(){
   const n=new Date(), first=new Date(n.getFullYear(),n.getMonth()+shift,1), y=first.getFullYear(), mo=first.getMonth();
   const days=new Date(y,mo+1,0).getDate(), lead=(first.getDay()+6)%7, ev=entries(iso(first),iso(new Date(y,mo,days))), todos=list('todo'), tx=list('tx');
   const cells=[...Array(lead)].map(()=>'<span></span>').concat([...Array(days)].map((_,i)=>{const d=iso(new Date(y,mo,i+1));
     const c=[...new Set([...ev.filter(e=>e.date===d).map(e=>e.c),...(todos.some(t=>t.date===d&&!t.done)?['#ff8fb3']:[]),...(tx.some(t=>t.date===d)?['#8b8a90']:[])])].slice(0,3);
-    return `<div class="day ${d===today()?'now':''} ${d===sel?'sel':''}" data-d="${d}">${i+1}<span class="dots">${c.map(x=>`<i style="background:${x}"></i>`).join('')}</span></div>`})).join('');
+    return `<div class="day ${d===today()?'now':''} ${d===sel?'sel':''} ${isRed(d)?'hol':''}" data-d="${d}">${i+1}<span class="dots">${c.map(x=>`<i style="background:${x}"></i>`).join('')}</span></div>`})).join('');
   const de=entries(sel,sel), dt=todos.filter(t=>t.date===sel), dx=tx.filter(t=>t.date===sel);
   app.innerHTML=`<div class="top"><div class="grow"><b>Calendar</b></div><button class="round pill" id="al">${ic('bell')}<span>Alerts</span></button></div>
   <div class="trio3"><button id="ne">+ Event</button><button class="alt" id="nt">+ To-do</button><button class="alt" id="nr">+ Reminder</button></div>
   <div class="box"><div class="row pager"><button class="sm alt" data-m="-1">‹</button><b>${first.toLocaleDateString('en-IN',{month:'long',year:'numeric'})}</b><button class="sm alt" data-m="1">›</button></div>
-  <div class="month">${['MO','TU','WE','TH','FR','SA','SU'].map(x=>`<em>${x}</em>`).join('')}${cells}</div></div>
-  <h2>${nice(sel)}${dx.length?' · spent '+money(spent(dx.filter(t=>t.dir==='out'))):''}</h2>${de.length||dt.length?'<div class="box">'+de.map(tl).join('')+dt.map(todoRow).join('')+'</div>':''}${dx.map(txRow).join('')}${de.length||dt.length||dx.length?'':'<p class="mute">Nothing on this day.</p>'}`;
+  <div class="month">${['MO','TU','WE','TH','FR','SA','SU'].map((x,i)=>`<em class="${i>4?'hol':''}">${x}</em>`).join('')}${cells}</div><button class="sm alt" id="hols">🇮🇳 Holidays</button></div>
+  <h2>${nice(sel)}${dx.length?' · spent '+money(spent(dx.filter(t=>t.dir==='out'))):''}</h2>${holidaysOn(sel).map(n=>`<div class="box holname">🎉 ${esc(n)}</div>`).join('')}${de.length||dt.length?'<div class="box">'+de.map(tl).join('')+dt.map(todoRow).join('')+'</div>':''}${dx.map(txRow).join('')}${de.length||dt.length||dx.length?'':'<p class="mute">Nothing on this day.</p>'}`;
   on('[data-d]',el=>{sel=el.dataset.d;calView()});on('[data-m]',el=>{shift+=+el.dataset.m;calView()});
-  on('#ne',()=>eventForm());on('#nt',()=>todoForm());on('#nr',()=>remindForm());on('#al',alertsView);on('[data-tx]',el=>txForm(items[el.dataset.tx]));bindPlan(calView);
+  on('#ne',()=>eventForm());on('#nt',()=>todoForm());on('#nr',()=>remindForm());on('#al',alertsView);on('#hols',holidaysView);on('[data-tx]',el=>txForm(items[el.dataset.tx]));bindPlan(calView);
 }
 function alertsView(){
   stop();const a=alerts(), all=list('remind').sort((x,y)=>x.date.localeCompare(y.date));
@@ -13705,8 +14028,9 @@ function goalsView(){
 }
 function goalForm(r){
   const id=r?.id||uid(), v=r||{emoji:'🎯'};
-  page(r?'Edit goal':'New goal',inp('Goal','name',v.name,'required')+inp('Emoji','emoji',v.emoji,'maxlength="4"')+inp('Target ₹','target',v.target,'type="number" min="1" required')+inp('Already saved ₹','start',v.start,'type="number" min="0"')+inp('Target date (optional)','date',v.date,'type="date"'),
+  const f=page(r?'Edit goal':'New goal',inp('Goal','name',v.name,'required')+inp('Emoji','emoji',v.emoji,'maxlength="4"')+inp('Target ₹','target',v.target,'type="number" min="1" required')+inp('Already saved ₹','start',v.start,'type="number" min="0"')+inp('Target date (optional)','date',v.date,'type="date"'),
     o=>{put({...o,id,type:'goal',at:stamp(id)})},r&&(()=>remove(r.id)));
+  addShare(f,r);
 }
 function spark(v){
   const m=Math.max(...v,1),pts=v.map((y,i)=>[i*300/(v.length-1),52-y/m*44]);
@@ -13825,9 +14149,9 @@ const scanTitle=()=>({doc:'Document',id:'ID card',receipt:'Receipt'})[scan.mode]
 async function camera(){
   stop();busy=true;
   const side=scan.mode==='id'?(scan.pages.length?'back':'front'):`page ${scan.pages.length+1}`;
-  app.innerHTML=`<button class="sm alt" id="x">✕ Cancel</button><h1>📷 ${scanTitle()}: ${side}</h1><video playsinline muted></video><div class="mute" id="n">Place it on a dark, flat surface in good light.</div>
-  <button id="snap">Take photo</button><label class="file">🖼️ Choose a photo instead<input type="file" id="pick" accept="image/*" hidden></label>${scan.pages.length?'<button class="alt" id="done">Done</button>':''}`;
-  const video=$('video'),mine=scan;
+  app.innerHTML=`<button class="sm alt" id="x">✕ Cancel</button><h1>📷 ${scanTitle()}: ${side}</h1><div class="cam"><video playsinline muted></video><button type="button" id="snap" class="shutter" aria-label="Take photo" title="Take photo"></button></div><div class="mute" id="n">Place it on a dark, flat surface in good light, then tap the round button.</div>
+  <label class="file">🖼️ Choose a photo instead<input type="file" id="pick" accept="image/*" hidden></label>${scan.pages.length?'<button class="alt" id="done">Done</button>':''}`;
+  const video=$('video'),mine=scan;nav.hidden=true;window.scrollTo(0,0);
   $('#x').onclick=()=>{if(!scan.pages.length||confirm('Discard this scan?')){scan=null;show('docs')}};
   if($('#done'))$('#done').onclick=review;
   $('#snap').onclick=()=>{if(!video.videoWidth)return;const c=canvas(video.videoWidth,video.videoHeight);c.getContext('2d').drawImage(video,0,0);crop(c)};
@@ -13839,7 +14163,7 @@ async function camera(){
   }catch(e){if($('#n'))$('#n').textContent='Camera not available. Allow camera access, or choose a photo.'}
 }
 function crop(shot){
-  stop();
+  stop();nav.hidden=true;
   app.innerHTML=`<h1>✂️ Drag the corners</h1><div class="crop"><canvas></canvas><svg><polygon/></svg>${'<i></i>'.repeat(4)}${'<i class="mid"></i>'.repeat(4)}</div><div class="mute">Drag a corner dot, or a middle dot to move a whole edge.</div><button id="ok">Use this</button><button class="alt" id="rot">↻ Rotate</button><button class="alt" id="re">Retake</button>`;
   const view=$('.crop canvas');view.width=shot.width;view.height=shot.height;view.getContext('2d').drawImage(shot,0,0);
   const m=.06,q=[[m,m],[1-m,m],[1-m,1-m],[m,1-m]].map(([x,y])=>({x,y})),dots=$$('.crop i');
@@ -13897,18 +14221,29 @@ function review(){
   window.scrollTo(0,0);
 }
 /* who can view and share each document */
-const ACCESS=[['none','No password or biometric','Opens and shares straight away once the app is unlocked.'],['bio','Password or biometric','Asks for either one.'],['pass','Password only','Face ID / fingerprint is not accepted.']];
+const ACCESS=[['none','No password, PIN or biometric','Opens and shares straight away once the app is unlocked.'],['bio','Password, PIN or biometric','Any one of them works.'],['pass','Password only','PIN and Face ID / fingerprint are not accepted.']];
 const accessBox=cur=>`<label>To view or share this document</label>${ACCESS.map(([k,l,h])=>`<label class="chk acc"><input type="radio" name="access" value="${k}" ${k===cur?'checked':''}><span>${l}<small class="mute">${h}</small></span></label>`).join('')}`;
 // documents saved before this choice existed keep the old rule, passed in as "old"
 const docGate=(d,old,then)=>d.access==='none'?then():d.access==='bio'?askView(then):d.access==='pass'?askPass(then):old(then);
+const FIELDSETS={Aadhaar:['Name','Aadhaar number','Date of birth'],PAN:['Name','PAN number','Date of birth',"Father's name"],Licence:['Name','Licence number','Date of birth'],
+  Passport:['Name','Passport number','Date of birth','Place of issue'],Insurance:['Name','Policy number','Insurer']};
+const fieldRow=([n,v])=>`<div class="dfield"><input class="fl" value="${esc(n)}" placeholder="Field name" aria-label="Field name" autocomplete="off"><input class="fv" value="${esc(v)}" placeholder="Value" aria-label="${esc(n||'Value')}" autocomplete="off"></div>`;
+const readFields=f=>$$('.dfield',f).map(d=>[$('.fl',d).value.trim(),$('.fv',d).value.trim()]);
+function fillFields(f,type,saved){
+  const names=FIELDSETS[type]||[], rows=names.map(n=>[n,saved.find(x=>x[0]===n)?.[1]||''] );
+  rows.push(...saved.filter(x=>x[1]&&!names.includes(x[0])));
+  $('#dfields',f).innerHTML=rows.map(fieldRow).join('');
+}
 function docForm(r,fresh){
   const v=r||{name:'',dtype:fresh.dtype};
   const tx=list('tx').sort((a,b)=>b.date.localeCompare(a.date)||b.at-a.at).slice(0,100), notes=list('note');
-  page(r?'Document details':'Save document',inp('Name','name',v.name,'required placeholder="e.g. My licence"')+choose('Document type','dtype',DTYPES.map(x=>[x,x]),v.dtype)+accessBox(r?v.access||'pass':'bio')+
+  const f=page(r?'Document details':'Save document',inp('Name','name',v.name,'required placeholder="e.g. My licence"')+choose('Document type','dtype',DTYPES.map(x=>[x,x]),v.dtype)+
+    '<label>Details to copy later (optional)</label><div id="dfields"></div><button type="button" class="sm alt" id="addf">+ Add field</button>'+accessBox(r?v.access||'pass':'bio')+
     inp('Expiry date (optional, adds a reminder)','expiry',v.expiry,'type="date"')+
     choose('Attach to a transaction','tx',[['','None'],...tx.map(t=>[t.id,`${nice(t.date)} · ${t.title||catName(t)} · ₹${t.amount}`])],v.tx)+
     choose('Attach to "Other details"','note',[['','None'],...notes.map(n=>[n.id,n.name])],v.note),
-    o=>{
+    (o,form)=>{
+      o.fields=readFields(form).filter(x=>x[1]).map(([n,val])=>[n||'Detail',val]);
       if(r){put({...items[r.id],...o,at:stamp(r.id)});return}
       const {bytes,kind,pages}=fresh;
       if(bytes.length>MAXDOC){alert('This document is over 10 MB. Use fewer pages.');return false}
@@ -13917,6 +14252,9 @@ function docForm(r,fresh){
         .catch(()=>alert('Could not save the document. Check free storage.'));
       return false;
     }, r&&(()=>remove(r.id)));
+  fillFields(f,v.dtype,v.fields||[]);
+  f.dtype.addEventListener('change',()=>fillFields(f,f.dtype.value,readFields(f).filter(x=>x[1])));
+  $('#addf',f).onclick=()=>$('#dfields',f).insertAdjacentHTML('beforeend',fieldRow(['','']));
 }
 function importPdf(file){
   if(file.size>MAXDOC)return alert('Choose a PDF under 10 MB.');
@@ -14054,18 +14392,30 @@ function shareForm(d){
   };
   window.scrollTo(0,0);
 }
-/* view with biometrics or passphrase */
+/* view with PIN, biometrics or passphrase */
 function askView(then){
   askPass(then);
-  const stale=localStorage.getItem(K.synced)&&since(K.synced)>3*DAY&&(!localStorage.getItem(K.pwAt)||since(K.pwAt)>3*DAY);
-  if(!localStorage.getItem(BIO)||stale)return;
-  $('form',modal).insertAdjacentHTML('beforeend','<button type="button" class="alt" id="vbio">👆 Use Face ID / fingerprint</button>');
-  $('#vbio').onclick=async()=>{try{if(await bioUnlock()!==pass)throw 0;modal.hidden=true;modal.innerHTML='';then()}catch(e){$('.red',modal).textContent='Biometrics did not work. Use your passphrase.'}};
+  const f=$('form',modal), done=()=>{modal.hidden=true;modal.innerHTML='';then()};
+  if(bioOk()){
+    f.insertAdjacentHTML('beforeend','<button type="button" class="alt" id="vbio">👆 Use Face ID / fingerprint</button>');
+    $('#vbio').onclick=async()=>{try{if(await bioUnlock()!==pass)throw 0;done()}catch(e){$('.red',modal).textContent='Biometrics did not work. Use your passphrase.'}};
+  }
+  if(pinOk()){
+    const pw=$('input',f), go=$('button',f), title=$('b',f);
+    title.textContent='🔒 Enter your PIN';pw.hidden=go.hidden=go.disabled=true;pw.required=false;
+    pw.insertAdjacentHTML('afterend',pinInput('vpin'));
+    f.insertAdjacentHTML('beforeend','<button type="button" class="alt" id="vpw">Use passphrase</button>');
+    $('#vpw').onclick=()=>askPass(then);
+    bindPin($('#vpin'),$('.red',modal),p=>{p===pass?done():askPass(then)},()=>askPass(then));
+    $('#vpin').focus();
+  }
 }
 async function viewDoc(d){
   stop();d=items[d.id];if(!d||d.del)return show('docs');
-  app.innerHTML=`<button class="sm alt" id="bk">← Documents</button><h1>${esc(d.name)}</h1><div class="mute">${esc(d.dtype)} · ${d.pages} page${d.pages>1?'s':''} · ${kb(d.size)}${d.expiry?' · expires '+nice(d.expiry):''}</div><div class="pages" id="pv"><p class="mute">Opening…</p></div><button id="sh">📤 Download or share</button><button class="alt" id="ed">Edit details</button>`;
+  app.innerHTML=`<button class="sm alt" id="bk">← Documents</button><h1>${esc(d.name)}</h1><div class="mute">${esc(d.dtype)} · ${d.pages} page${d.pages>1?'s':''} · ${kb(d.size)}${d.expiry?' · expires '+nice(d.expiry):''}</div>${d.fields?.length?`<div class="box" id="dinfo">${d.fields.map(([n,val],i)=>`<div class="kv"><div class="grow"><span class="mute">${esc(n)}:</span> ${esc(val)}</div>${SECRET.test(n)?'':`<button type="button" class="cp" data-fc="${i}" aria-label="Copy ${esc(n)}">📋</button>`}</div>`).join('')}<button class="sm alt" id="shf">📤 Share details</button></div>`:''}<div class="pages" id="pv"><p class="mute">Opening…</p></div><button id="sh">📤 Download or share</button><button class="alt" id="ed">Edit details</button>`;
   $('#bk').onclick=()=>show('docs');$('#sh').onclick=()=>docGate(d,askPass,()=>shareForm(d));$('#ed').onclick=()=>askPass(()=>docForm(d));
+  $$('[data-fc]',app).forEach(b=>b.onclick=()=>copyText(b,d.fields[b.dataset.fc][1]));
+  if($('#shf'))$('#shf').onclick=()=>docGate(d,askPass,()=>shareOut(d));
   window.scrollTo(0,0);
   const box=$('#pv');
   try{const pages=await pageCanvases(d,1500);if(!box.isConnected||!key)return;box.innerHTML='';pages.forEach(c=>box.appendChild(c))}
