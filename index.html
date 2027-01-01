@@ -297,6 +297,15 @@ body.lite .rv{opacity:1;transform:none;filter:none}
 body.lite .box.glass,body.lite nav{background:#17171c}
 .kv{display:flex;align-items:center;gap:8px;padding:5px 0;white-space:pre-wrap}
 button.cp,button.cp:active{flex:none;width:36px;height:36px;margin:0;padding:0;border-radius:12px;background:#ffffff10;border:1px solid #ffffff1c;box-shadow:none;animation:none;letter-spacing:0;font-size:16px}
+
+.crop{position:relative;touch-action:none;user-select:none;margin:0 6px 8px}
+.crop canvas{display:block;width:100%;height:auto;border-radius:6px}
+.crop svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.crop polygon{fill:#f6dca61c;stroke:#f6dca6;stroke-width:2}
+.crop i{position:absolute;width:44px;height:44px;margin:-22px;border-radius:50%;background:#f6dca640;border:2px solid #f6dca6;touch-action:none}
+.pages figure{margin:12px 0;text-align:center}
+.pages img,.pages canvas{display:block;width:100%;height:auto;border-radius:10px;margin:10px 0;background:#fff}
+body.lite .crop i{animation:none}
 </style></head><body>
 <button id="update" hidden style="margin:0;border-radius:0">⬆️ Update available. Tap to install</button>
 <main id="app"></main>
@@ -12702,7 +12711,7 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
 /***/ })
 /******/ ])["default"];
 });</script>
-<script>const VERSION='ccb162bb';
+<script>const VERSION='ee0615ba';
 'use strict';
 const STORE='moneybook.v1', enc=new TextEncoder(), dec=new TextDecoder();
 const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
@@ -12910,7 +12919,7 @@ const DAY=864e5, since=k=>Date.now()-(+localStorage.getItem(k)||Date.now());
 const quietDays=()=>Math.floor(since(K.synced)/DAY);
 function wipe(why){
   [STORE,BIO,'mb.backup',K.synced,K.pwAt,K.fails,K.until].forEach(k=>localStorage.removeItem(k));
-  key=pass=null;items={};meta=null;lockScreen(why);
+  key=pass=null;items={};meta=null;scan=null;fclear().catch(()=>{}).finally(()=>lockScreen(why));
 }
 function failed(){
   const n=(+localStorage.getItem(K.fails)||0)+1;localStorage.setItem(K.fails,n);
@@ -12948,7 +12957,7 @@ function lockScreen(why){
       if(data.meta){items=data.items;meta=data.meta;seed()}
       else{items={};meta=newMeta();seed();Object.values(data).forEach(put)}
       if(!saved){meta.joining=mode==='join';meta.name=name;meta.src={};if(!meta.joining)register(name)}
-      upgrade();purge();
+      upgrade();purge();await gc();
       if(!isBio)passed();
       await save();navigator.storage?.persist?.();lastTouch=Date.now();
       if(!saved&&meta.joining){show('sync');devicesView();showJoin()}else show('home');
@@ -13234,6 +13243,7 @@ function txForm(r,forTrip){
     box.innerHTML=t&&fr.length?`<label>Split between (leave empty if not shared)</label>${radios('split',all.map(n=>[n,n]),sharing,'checkbox')}<label>Who paid<select name="payer">${all.map(n=>`<option ${n===(r?.payer||'Me')?'selected':''}>${esc(n)}</option>`).join('')}</select></label>`:'';
   };
   const convert=e=>{if(!['fxamt','rate'].includes(e.target.name))return;const x=+f.fxamt.value,y=+f.rate.value;if(x&&y)f.amount.value=round(x*y)};
+  if(r&&docLinks('tx',r.id).length){f.insertAdjacentHTML('afterbegin','<div>'+docChips(docLinks('tx',r.id))+'</div>');bindDocs()}
   const goal=()=>{const g=$('#goalbox');if(g)g.hidden=get().dir!=='save'};
   fill();split();hint();goal();
   f.onchange=e=>{if(e.target.name==='dir'){fill();split();goal()}if(e.target.name==='trip')split();hint()};f.oninput=e=>{convert(e);hint()};
@@ -13280,7 +13290,8 @@ function reveal(el){
     // copy buttons for ordinary details only, never PINs, CVVs or passwords
     const secret=/pin|cvv|cvc|pass|pwd|otp|secret/i, copy=[];
     const line=(label,value,ok)=>`<div class="kv"><div class="grow"><span class="mute">${esc(label)}:</span> ${esc(value)}</div>${ok?`<button type="button" class="cp" data-cp="${copy.push(String(value))-1}" aria-label="Copy ${esc(label)}">📋</button>`:''}</div>`;
-    d.innerHTML=FIELDS[r.type].filter(f=>f[0]!=='name'&&r[f[0]]).map(f=>line(f[1],r[f[0]],!f[2])).join('')+(r.pairs||[]).map(([n,v])=>line(n,v,v&&!secret.test(n))).join('')+(r.remindOn?`<div>⏰ ${nice(r.remindOn)}: ${esc(r.remindWhat||r.name)}</div>`:'');
+    d.innerHTML=FIELDS[r.type].filter(f=>f[0]!=='name'&&r[f[0]]).map(f=>line(f[1],r[f[0]],!f[2])).join('')+(r.pairs||[]).map(([n,v])=>line(n,v,v&&!secret.test(n))).join('')+(r.remindOn?`<div>⏰ ${nice(r.remindOn)}: ${esc(r.remindWhat||r.name)}</div>`:'')+docChips(docLinks('note',r.id));
+    $$('[data-doc]',d).forEach(x=>x.onclick=()=>{const doc=items[x.dataset.doc];askView(()=>viewDoc(doc))});
     $$('[data-cp]',d).forEach(x=>x.onclick=()=>{
       let t=copy[x.dataset.cp];if(/^[\d\s-]{8,}$/.test(t))t=t.replace(/[\s-]/g,'');
       const done=()=>{x.textContent='✅';setTimeout(()=>x.textContent='📋',1200)};
@@ -13365,7 +13376,7 @@ function simpleForm(type,r){
 }
 function vaultView(){
   const card=r=>`<div class="box"><div class="row"><b>${r.type==='pw'?'🔑':'📝'} ${esc(r.name)}</b></div><button class="sm alt" data-show="${esc(r.id)}">👁️ Show details</button><div hidden></div><button class="sm alt" data-edit="${esc(r.id)}">Edit</button></div>`;
-  app.innerHTML=`<h1>🔐 Vault</h1><h2>Passwords</h2><button id="pw">+ Add password</button>${list('pw').map(card).join('')}<h2>Other details</h2><button id="nt">+ Add detail</button>${list('note').map(card).join('')}`;
+  app.innerHTML=`<h1>🔐 Vault</h1><h2>Passwords</h2><button id="pw">+ Add password</button>${list('pw').map(card).join('')}<h2>Other details</h2><button id="nt">+ Add detail</button>${list('note').map(card).join('')}${docSection()}`;bindDocSection();
   on('#pw',()=>simpleForm('pw'));on('#nt',()=>simpleForm('note'));on('[data-show]',reveal);
   on('[data-edit]',el=>{const r=items[el.dataset.edit];guard(r,()=>simpleForm(r.type,r))});
 }
@@ -13388,18 +13399,19 @@ function syncView(){
   <div class="box"><b>📝 Sync by encrypted text</b><div class="mute">Send it to the other phone through any app, then delete the message.</div><button id="tsend">Create sync text</button><label class="chk"><input type="checkbox" id="tall"> Include everything, not only changes</label>
   <textarea id="tin" rows="3" placeholder="Paste sync text from the other phone here"></textarea><button class="alt" id="tapply">Apply pasted text</button><label class="file">📨 Open a sync file<input type="file" id="tfile" hidden></label></div><div id="out"></div>
   <div class="box"><b>💾 Backup</b><button class="alt" id="exp">Save encrypted backup</button><label class="file">📂 Restore / merge a backup<input type="file" id="imp" hidden></label>
-  <button class="alt" id="xl">📊 Export transactions for Excel</button><div class="mute">The Excel (CSV) file is not encrypted.</div></div>
+  <button class="alt" id="docfile">📄 Send documents file</button><div class="mute">Documents are too big for QR. On the other device, open this file with Restore / merge a backup.</div><button class="alt" id="xl">📊 Export transactions for Excel</button><div class="mute">The Excel (CSV) file is not encrypted.</div></div>
   <div class="box"><button class="alt" id="bioset">${localStorage.getItem(BIO)?'👆 Turn off biometric unlock':'👆 Turn on biometric unlock'}</button><div class="mute">Opens the app. Sensitive details and backups still ask for your passphrase.</div></div>
   <div class="box"><button class="alt" id="trash">♻️ Recently deleted</button><button class="alt red" id="erase">🧹 Erase test data</button><div class="mute">Erases this phone only. Do it on both phones before syncing again, or the entries come back.</div></div>
   <div class="box"><button class="alt" id="chg">🔑 Change passphrase</button><button class="alt" id="lock">🔒 Lock app</button></div>`;
   on('#home',()=>show('home'));on('#devs',devicesView);on('#send',()=>sendQR(false));on('#all',()=>sendQR(true));on('#recv',scanQR);on('#lock',lockScreen);on('#chg',changePass);on('#trash',trashView);
-  on('#erase',()=>askPass(async()=>{if(!confirm('Erase ALL entries on this phone? Save a backup first if unsure.'))return;const name=items['dev-'+meta.dev]?.name||'My phone';items={};meta=newMeta();seed();register(name);localStorage.removeItem(K.synced);await save();alert('Erased on this phone. Erase your other devices too before syncing.');show('home')}));
+  on('#erase',()=>askPass(async()=>{if(!confirm('Erase ALL entries on this phone? Save a backup first if unsure.'))return;const name=items['dev-'+meta.dev]?.name||'My phone';await fclear();items={};meta=newMeta();seed();register(name);localStorage.removeItem(K.synced);await save();alert('Erased on this phone. Erase your other devices too before syncing.');show('home')}));
   on('#tsend',()=>askPass(()=>textOut($('#tall').checked)));
   on('#tapply',()=>textIn($('#tin').value));
   $('#tfile').onchange=async e=>{if(e.target.files[0])textIn(await e.target.files[0].text())};on('#bioset',()=>{if(localStorage.getItem(BIO)){localStorage.removeItem(BIO);syncView()}else bioOn()});
-  on('#exp',()=>askPass(async()=>{if(await giveFile('flowbook-backup-'+today()+'.txt',await seal({items,meta}),'text/plain'))localStorage.setItem('mb.backup',Date.now())}));
+  on('#exp',()=>askPass(async()=>saveLater('flowbook-backup-'+today()+'.txt',await bundle(true),()=>localStorage.setItem('mb.backup',Date.now()))));
+  on('#docfile',()=>askPass(async()=>saveLater('flowbook-documents-'+today()+'.txt',await bundle(false))));
   on('#xl',()=>giveFile('flowbook-'+today()+'.csv',csv(),'text/csv'));
-  const restore=async(text,p)=>{const d=await open_(text,p);const n=merge(d.meta?d.items:d,false);await save();alert(n+' records restored')};
+  const restore=async(text,p)=>{const d=await open_(text,p);const n=merge(d.meta||d.docsOnly?d.items:d,false);await takeFiles(text);await save();alert(n+' records restored')};
   $('#imp').onchange=async e=>{
     const file=e.target.files[0];if(!file)return;const text=await file.text();
     askPass(async()=>{try{await restore(text)}catch(err){
@@ -13513,14 +13525,14 @@ async function textIn(text){
 }
 function trashView(){
   stop();purge();
-  const TYPE={tx:'Transaction',card:'Card',bank:'Bank',pw:'Password',note:'Detail',loan:'Lent/borrowed',pay:'Repayment',trip:'Trip',settle:'Settlement',rec:'Recurring',bill:'Bill payment',cat:'Category',budget:'Budget',event:'Event',todo:'To-do',remind:'Reminder',goal:'Savings goal',device:'Device'};
+  const TYPE={tx:'Transaction',card:'Card',bank:'Bank',pw:'Password',note:'Detail',loan:'Lent/borrowed',pay:'Repayment',trip:'Trip',settle:'Settlement',rec:'Recurring',bill:'Bill payment',cat:'Category',budget:'Budget',event:'Event',todo:'To-do',remind:'Reminder',goal:'Savings goal',device:'Device',doc:'Document'};
   const gone=Object.values(items).filter(r=>r.del&&r.old&&r.type!=='device').sort((a,b)=>b.at-a.at);
   app.innerHTML=`<h1>♻️ Recently deleted</h1><button class="alt" id="bk">← Back</button><div class="mute">Kept for 30 days.</div>`+gone.map(r=>`<div class="box row"><div class="grow"><b>${esc(r.old.name||r.old.title||r.old.cat||r.old.friend||TYPE[r.type])}</b><div class="mute">${TYPE[r.type]||''}${r.old.amount?' · ₹'+esc(r.old.amount):''} · deleted ${nice(iso(new Date(r.at)))}</div></div><button class="sm" data-un="${esc(r.id)}">Restore</button></div>`).join('')+(gone.length?'<button class="alt red" id="empty">Delete all forever</button>':'<p class="mute">Nothing here.</p>');
   on('#bk',()=>show('sync'));
   on('[data-un]',async el=>{const r=items[el.dataset.un];put({...r.old,at:stamp(r.id)});
     if(r.type==='loan')Object.values(items).filter(x=>x.del&&x.old?.loan===r.id).forEach(x=>put({...x.old,at:stamp(x.id)}));
     await save();trashView()});
-  on('#empty',async()=>{if(!confirm('Delete these forever?'))return;gone.forEach(r=>put({id:r.id,type:r.type,del:true,at:stamp(r.id)}));await save();trashView()});
+  on('#empty',async()=>{if(!confirm('Delete these forever?'))return;gone.forEach(r=>put({id:r.id,type:r.type,del:true,at:stamp(r.id)}));await save();await gc();trashView()});
 }
 function collector(){
   let id=null,got={},count=0,total=0;
@@ -13577,6 +13589,7 @@ function entries(from,to){
   list('event').forEach(r=>repeats(r.date,r.repeat,from,to).forEach(d=>add(d,'📅',r.title,[r.time,r.memo].filter(Boolean).join(' · ')||'Event','#f6dca6',{open:r.id,before:[+r.before||0]})));
   list('remind').forEach(r=>repeats(r.date,r.repeat,from,to).forEach(d=>add(d,RKIND[r.kind]||'⏰',r.name,r.kind,'#8fb8ff',{open:r.id,before:String(r.before||'').split(',').map(Number)})));
   list('note').filter(n=>n.remindOn&&n.remindOn>=from&&n.remindOn<=to).forEach(n=>add(n.remindOn,'⏰',n.remindWhat||n.name,n.name,'#5fe0a8',{before:[7,1]}));
+  list('doc').filter(d=>d.expiry&&d.expiry>=from&&d.expiry<=to).forEach(d=>add(d.expiry,'📄',d.name+' expires',d.dtype,'#ff7a6b',{before:[30,7,1]}));
   list('card').forEach(c=>{
     const x=/^\s*(\d{1,2})\s*\/\s*(\d{2}|\d{4})\s*$/.exec(c.expiry||'');
     if(x&&x[1]>=1&&x[1]<=12){const y=+x[2]<100?2000+ +x[2]:+x[2],d=iso(new Date(y,+x[1],0));if(d>=from&&d<=to)add(d,'💳',c.name+' expires','Card expiry','#ff7a6b',{before:[30,7,1]})}
@@ -13697,6 +13710,339 @@ addEventListener('pointerdown',e=>{const b=e.target.closest('button:not(nav butt
   const r=b.getBoundingClientRect(),z=Math.max(r.width,r.height)*2.2,i=document.createElement('i');i.className='rip';i.style.cssText=`width:${z}px;height:${z}px;left:${e.clientX-r.left-z/2}px;top:${e.clientY-r.top-z/2}px`;
   if(getComputedStyle(b).position==='static')b.style.position='relative';b.style.overflow='hidden';b.appendChild(i);setTimeout(()=>i.remove(),700)});
 })();
+
+/* ---------- scanned documents ---------- */
+const DTYPES=['Aadhaar','PAN','Licence','Passport','Insurance','Bill','Warranty','Receipt','Other'];
+const MAXDOC=10*1024*1024;
+/* file store: encrypted blobs in IndexedDB, one random key per document */
+const idb=()=>new Promise((ok,no)=>{const q=indexedDB.open('flowbook-files',1);q.onupgradeneeded=()=>q.result.createObjectStore('f');q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)});
+async function fdo(mode,fn){const db=await idb();return new Promise((ok,no)=>{const t=db.transaction('f',mode),r=fn(t.objectStore('f'));t.oncomplete=()=>{db.close();ok(r.result)};t.onerror=t.onabort=()=>{db.close();no(t.error)}})}
+const fput=(id,v)=>fdo('readwrite',s=>s.put(v,id)), fget=id=>fdo('readonly',s=>s.get(id)), fdel=id=>fdo('readwrite',s=>s.delete(id)), fkeys=()=>fdo('readonly',s=>s.getAllKeys()), fclear=()=>fdo('readwrite',s=>s.clear());
+async function gc(){try{for(const id of await fkeys()){const r=items[id];if(r&&r.del&&!r.old)await fdel(id)}}catch(e){}}
+async function lockBytes(bytes){const raw=rnd(32),iv=rnd(12);const data=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},await aes(raw,'encrypt'),bytes));return {data,fkey:b64(raw),iv:b64(iv)}}
+async function docBytes(d){const data=await fget(d.id);if(!data)throw new Error('missing');return new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(d.iv)},await aes(unb64(d.fkey),'decrypt'),data))}
+const join=parts=>{const out=new Uint8Array(parts.reduce((s,p)=>s+p.length,0));let at=0;for(const p of parts){out.set(p,at);at+=p.length}return out};
+const pack=pages=>{const head=new DataView(new ArrayBuffer(4+4*pages.length));head.setUint32(0,pages.length);pages.forEach((p,i)=>head.setUint32(4+4*i,p.length));return join([new Uint8Array(head.buffer),...pages])};
+const unpack=b=>{const v=new DataView(b.buffer,b.byteOffset),n=v.getUint32(0);let at=4+4*n;return Array.from({length:n},(_,i)=>{const len=v.getUint32(4+4*i),p=b.subarray(at,at+len);at+=len;return p})};
+
+/* images */
+const canvas=(w,h)=>{const c=document.createElement('canvas');c.width=Math.max(1,Math.round(w));c.height=Math.max(1,Math.round(h));return c};
+const jpeg=(c,q)=>new Promise(ok=>c.toBlob(async b=>ok(new Uint8Array(await b.arrayBuffer())),'image/jpeg',q));
+const load=src=>new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=no;i.src=src});
+const imgFrom=async bytes=>load('data:image/jpeg;base64,'+b64(bytes));
+function fit(img,max){const k=Math.min(1,max/Math.max(img.width,img.height)),c=canvas(img.width*k,img.height*k);c.getContext('2d').drawImage(img,0,0,c.width,c.height);return c}
+function filtered(src,mode){
+  const c=canvas(src.width,src.height),x=c.getContext('2d');x.drawImage(src,0,0);
+  if(mode==='original')return c;
+  const im=x.getImageData(0,0,c.width,c.height),d=im.data,hist=new Uint32Array(256);
+  for(let i=0;i<d.length;i+=4)hist[(d[i]*77+d[i+1]*150+d[i+2]*29)>>8]++;
+  const at=f=>{let n=0;for(let v=0;v<256;v++){n+=hist[v];if(n>=f*d.length/4)return v}return 255};
+  const lo=at(.02),hi=Math.max(lo+40,at(.9)),lv=v=>(v-lo)*255/(hi-lo);
+  // black and white uses Otsu's threshold
+  let sum=0,sb=0,wb=0,best=0,th=128;const total=d.length/4;for(let v=0;v<256;v++)sum+=v*hist[v];
+  for(let v=0;v<256;v++){wb+=hist[v];if(!wb||wb===total)continue;sb+=v*hist[v];const diff=sb/wb-(sum-sb)/(total-wb),score=wb*(total-wb)*diff*diff;if(score>best){best=score;th=v}}
+  for(let i=0;i<d.length;i+=4){
+    if(mode==='enhanced'){d[i]=lv(d[i]);d[i+1]=lv(d[i+1]);d[i+2]=lv(d[i+2])}
+    else{const g=(d[i]*77+d[i+1]*150+d[i+2]*29)>>8;d[i]=d[i+1]=d[i+2]=mode==='gray'?lv(g):(g>th?255:0)}
+  }
+  x.putImageData(im,0,0);return c;
+}
+/* straighten the area inside four corners (tl, tr, br, bl) */
+function warp(src,q,ratio){
+  const len=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+  let w=Math.max(len(q[0],q[1]),len(q[3],q[2])),h=Math.max(len(q[0],q[3]),len(q[1],q[2]));
+  if(ratio){if(w>=h){h=w/ratio}else{w=h/ratio}}
+  const k=Math.min(1,2200/Math.max(w,h));w=Math.max(1,Math.round(w*k));h=Math.max(1,Math.round(h*k));
+  const [p0,p1,p2,p3]=q,dx1=p1.x-p2.x,dx2=p3.x-p2.x,dx3=p0.x-p1.x+p2.x-p3.x,dy1=p1.y-p2.y,dy2=p3.y-p2.y,dy3=p0.y-p1.y+p2.y-p3.y,den=dx1*dy2-dx2*dy1;
+  const g=(dx3*dy2-dx2*dy3)/den,hh=(dx1*dy3-dx3*dy1)/den,a=p1.x-p0.x+g*p1.x,b=p3.x-p0.x+hh*p3.x,d=p1.y-p0.y+g*p1.y,e=p3.y-p0.y+hh*p3.y;
+  const s=src.getContext('2d').getImageData(0,0,src.width,src.height).data,sw=src.width,sh=src.height,out=canvas(w,h),ox=out.getContext('2d'),im=ox.createImageData(w,h),o=im.data;
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const u=x/(w-1||1),v=y/(h-1||1),z=g*u+hh*v+1;
+    const sx=Math.min(sw-1.001,Math.max(0,(a*u+b*v+p0.x)/z)),sy=Math.min(sh-1.001,Math.max(0,(d*u+e*v+p0.y)/z));
+    const x0=sx|0,y0=sy|0,fx=sx-x0,fy=sy-y0,i=(y0*sw+x0)*4,j=(y*w+x)*4;
+    for(let c=0;c<3;c++)o[j+c]=(s[i+c]*(1-fx)+s[i+4+c]*fx)*(1-fy)+(s[i+sw*4+c]*(1-fx)+s[i+sw*4+4+c]*fx)*fy;
+    o[j+3]=255;
+  }
+  ox.putImageData(im,0,0);return out;
+}
+
+/* ---------- scan flow ---------- */
+let scan=null;
+function startScan(mode){
+  scan={mode,pages:[],filter:'original',card:'actual',editing:null};
+  camera();
+}
+const scanTitle=()=>({doc:'Document',id:'ID card',receipt:'Receipt'})[scan.mode];
+async function camera(){
+  stop();busy=true;
+  const side=scan.mode==='id'?(scan.pages.length?'back':'front'):`page ${scan.pages.length+1}`;
+  app.innerHTML=`<button class="sm alt" id="x">✕ Cancel</button><h1>📷 ${scanTitle()}: ${side}</h1><video playsinline muted></video><div class="mute" id="n">Place it on a dark, flat surface in good light.</div>
+  <button id="snap">Take photo</button><label class="file">🖼️ Choose a photo instead<input type="file" id="pick" accept="image/*" hidden></label>${scan.pages.length?'<button class="alt" id="done">Done</button>':''}`;
+  const video=$('video'),mine=scan;
+  $('#x').onclick=()=>{if(!scan.pages.length||confirm('Discard this scan?')){scan=null;show('vault')}};
+  if($('#done'))$('#done').onclick=review;
+  $('#snap').onclick=()=>{if(!video.videoWidth)return;const c=canvas(video.videoWidth,video.videoHeight);c.getContext('2d').drawImage(video,0,0);crop(c)};
+  $('#pick').onchange=async e=>{const f=e.target.files[0];if(!f||scan!==mine)return;const u=URL.createObjectURL(f);try{crop(fit(await load(u),2800))}catch(err){alert('Could not open that picture.')}URL.revokeObjectURL(u)};
+  try{
+    const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:2560},height:{ideal:1920}}});
+    if(!video.isConnected){s.getTracks().forEach(t=>t.stop());return}
+    stream=s;video.srcObject=s;await video.play();
+  }catch(e){if($('#n'))$('#n').textContent='Camera not available. Allow camera access, or choose a photo.'}
+}
+function crop(shot){
+  stop();
+  app.innerHTML=`<h1>✂️ Drag the corners</h1><div class="crop"><canvas></canvas><svg><polygon/></svg>${'<i></i>'.repeat(4)}</div><button id="ok">Use this</button><button class="alt" id="rot">↻ Rotate</button><button class="alt" id="re">Retake</button>`;
+  const view=$('.crop canvas');view.width=shot.width;view.height=shot.height;view.getContext('2d').drawImage(shot,0,0);
+  const m=.06,q=[[m,m],[1-m,m],[1-m,1-m],[m,1-m]].map(([x,y])=>({x,y})),dots=$$('.crop i');
+  const draw=()=>{dots.forEach((d,i)=>{d.style.left=q[i].x*100+'%';d.style.top=q[i].y*100+'%'});const r=view.getBoundingClientRect();$('.crop svg').setAttribute('viewBox',`0 0 ${r.width} ${r.height}`);$('.crop polygon').setAttribute('points',q.map(p=>`${p.x*r.width},${p.y*r.height}`).join(' '))};
+  dots.forEach((d,i)=>{d.onpointerdown=e=>{e.preventDefault();d.setPointerCapture(e.pointerId);d.onpointermove=ev=>{const r=view.getBoundingClientRect();q[i]={x:Math.min(1,Math.max(0,(ev.clientX-r.left)/r.width)),y:Math.min(1,Math.max(0,(ev.clientY-r.top)/r.height))};draw()};d.onpointerup=d.onpointercancel=()=>d.onpointermove=null}});
+  requestAnimationFrame(draw);
+  $('#re').onclick=camera;
+  $('#rot').onclick=()=>{const c=canvas(shot.height,shot.width),x=c.getContext('2d');x.translate(c.width,0);x.rotate(Math.PI/2);x.drawImage(shot,0,0);crop(c)};
+  $('#ok').onclick=()=>{
+    $('#ok').textContent='Working…';
+    setTimeout(()=>{
+      scan.pages.push(warp(shot,q.map(p=>({x:p.x*(shot.width-1),y:p.y*(shot.height-1)})),scan.mode==='id'?85.6/54:0));
+      if(scan.mode==='id'&&scan.pages.length<2)camera();else review();
+    },30);
+  };
+}
+/* ID cards: both sides on one A4 sheet (200 dpi) */
+function sheet(front,back,size){
+  const c=canvas(1654,2339),x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);
+  const w=Math.round(85.6/25.4*200*(size==='large'?1.8:1)),h=Math.round(w*54/85.6),gap=120,top=(c.height-2*h-gap)/2;
+  [front,back].forEach((p,i)=>{if(!p)return;const y=top+i*(h+gap),upright=p.width>=p.height;
+    if(upright)x.drawImage(p,(c.width-w)/2,y,w,h);else{x.save();x.translate(c.width/2,y+h/2);x.rotate(-Math.PI/2);x.drawImage(p,-h/2,-w/2,h,w);x.restore()}});
+  return c;
+}
+const finalPages=()=>{const p=scan.pages.map(c=>filtered(c,scan.filter));return scan.mode==='id'?[sheet(p[0],p[1],scan.card)]:p};
+function review(){
+  stop();
+  const small=fit(filtered(scan.pages[0],'original'),10);
+  app.innerHTML=`<button class="sm alt" id="x">✕ Cancel</button><h1>Preview</h1><div class="pages" id="pv"></div>
+  <label>Filter</label>${radios('flt',[['original','Original'],['enhanced','Enhanced'],['gray','Grayscale'],['bw','Black & white']],scan.filter)}
+  ${scan.mode==='id'?'<label>Card size on the page</label>'+radios('cs',[['actual','Actual size'],['large','Enlarged']],scan.card):'<button class="alt" id="add">+ Add page</button>'}
+  <button id="next">Next: save</button>`;
+  const draw=()=>{
+    $('#pv').innerHTML=finalPages().map((c,i)=>`<figure><img src="${fit(c,900).toDataURL('image/jpeg',.8)}" alt="Page ${i+1}">${scan.mode==='id'?'':`<figcaption><button class="sm alt" data-up="${i}">↑</button><button class="sm alt" data-rm="${i}">Delete</button></figcaption>`}</figure>`).join('');
+    on('[data-up]',el=>{const i=+el.dataset.up;if(i){[scan.pages[i-1],scan.pages[i]]=[scan.pages[i],scan.pages[i-1]];draw()}});
+    on('[data-rm]',el=>{scan.pages.splice(+el.dataset.rm,1);scan.pages.length?draw():camera()});
+  };
+  draw();
+  $$('input[name=flt]').forEach(i=>i.onchange=()=>{scan.filter=i.value;draw()});
+  $$('input[name=cs]').forEach(i=>i.onchange=()=>{scan.card=i.value;draw()});
+  if($('#add'))$('#add').onclick=camera;
+  $('#x').onclick=()=>{if(confirm('Discard this scan?')){scan=null;show('vault')}};
+  $('#next').onclick=async()=>{
+    $('#next').textContent='Working…';
+    const pages=await Promise.all(finalPages().map(c=>jpeg(c,.88)));
+    docForm(null,{kind:'img',bytes:pack(pages),pages:pages.length,dtype:scan.mode==='receipt'?'Receipt':scan.mode==='id'?'Aadhaar':'Other'});
+  };
+  window.scrollTo(0,0);
+}
+function docForm(r,fresh){
+  const v=r||{name:'',dtype:fresh.dtype};
+  const tx=list('tx').sort((a,b)=>b.date.localeCompare(a.date)||b.at-a.at).slice(0,100), notes=list('note');
+  page(r?'Document details':'Save document',inp('Name','name',v.name,'required placeholder="e.g. My licence"')+choose('Document type','dtype',DTYPES.map(x=>[x,x]),v.dtype)+
+    inp('Expiry date (optional, adds a reminder)','expiry',v.expiry,'type="date"')+
+    choose('Attach to a transaction','tx',[['','None'],...tx.map(t=>[t.id,`${nice(t.date)} · ${t.title||catName(t)} · ₹${t.amount}`])],v.tx)+
+    choose('Attach to "Other details"','note',[['','None'],...notes.map(n=>[n.id,n.name])],v.note),
+    o=>{
+      if(r){put({...items[r.id],...o,at:stamp(r.id)});return}
+      const {bytes,kind,pages}=fresh;
+      if(bytes.length>MAXDOC){alert('This document is over 10 MB. Use fewer pages.');return false}
+      const id=uid();
+      lockBytes(bytes).then(async l=>{await fput(id,l.data);put({...o,id,type:'doc',kind,pages,size:bytes.length,fkey:l.fkey,iv:l.iv,at:stamp(id)});scan=null;await save();navigator.storage?.persist?.();show('vault')})
+        .catch(()=>alert('Could not save the document. Check free storage.'));
+      return false;
+    }, r&&(()=>remove(r.id)));
+}
+function importPdf(file){
+  if(file.size>MAXDOC)return alert('Choose a PDF under 10 MB.');
+  file.arrayBuffer().then(async a=>{
+    const bytes=new Uint8Array(a);
+    if(dec.decode(bytes.subarray(0,5))!=='%PDF-')return alert('That is not a PDF file.');
+    try{const n=(await openPdf(bytes)).numPages;docForm(null,{kind:'pdf',bytes,pages:n,dtype:'Other'})}
+    catch(e){alert(e.name==='PasswordException'?'This PDF has its own password. Remove it first, then import.':'Could not read that PDF.')}
+  });
+}
+/* ---------- PDF reading ---------- */
+let pdfjs=null;
+async function openPdf(bytes,password){
+  if(!pdfjs){pdfjs=await import(new URL('pdfjs.min.mjs',location.href).href);pdfjs.GlobalWorkerOptions.workerSrc=new URL('pdfworker.min.mjs',location.href).href}
+  return pdfjs.getDocument({data:bytes.slice(),password,isEvalSupported:false}).promise;
+}
+async function pageCanvases(d,max){
+  const bytes=await docBytes(d);
+  if(d.kind==='img')return Promise.all(unpack(bytes).map(async p=>fit(await imgFrom(p),max)));
+  const pdf=await openPdf(bytes),out=[];
+  if(pdf.numPages>30)throw new Error('toolong');
+  for(let n=1;n<=pdf.numPages;n++){
+    const pg=await pdf.getPage(n),base=pg.getViewport({scale:1}),vp=pg.getViewport({scale:max/Math.max(base.width,base.height)}),c=canvas(vp.width,vp.height),x=c.getContext('2d');
+    x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);await pg.render({canvasContext:x,viewport:vp}).promise;out.push(c);
+  }
+  return out;
+}
+/* ---------- PDF writing, with optional AES-256 password (PDF 2.0 standard security) ---------- */
+const sha=async(n,d)=>new Uint8Array(await crypto.subtle.digest('SHA-'+n,d));
+async function cbc(raw,iv,data){const k=await crypto.subtle.importKey('raw',raw,'AES-CBC',false,['encrypt']);return new Uint8Array(await crypto.subtle.encrypt({name:'AES-CBC',iv},k,data))}
+const noPad=async(raw,iv,data)=>(await cbc(raw,iv,data)).subarray(0,data.length);
+async function hardHash(pw,salt,extra){
+  let k=await sha(256,join([pw,salt,extra]));
+  for(let round=1;;round++){
+    const one=join([pw,k,extra]),k1=join(Array(64).fill(one)),e=await noPad(k.subarray(0,16),k.subarray(16,32),k1);
+    k=await sha([256,384,512][e.subarray(0,16).reduce((s,b)=>s+b,0)%3],e);
+    if(round>=64&&e[e.length-1]<=round-32)return k.subarray(0,32);
+  }
+}
+const hex=u=>'<'+Array.from(u,b=>b.toString(16).padStart(2,'0')).join('')+'>';
+async function makePdf(pages,password){
+  // pages: [{jpg,w,h,paper}] where paper is 'a4' or 'fit'
+  const parts=[],offsets=[];let size=0;const zero=new Uint8Array(16),empty=new Uint8Array(0);
+  const emit=x=>{const u=typeof x==='string'?enc.encode(x):x;parts.push(u);size+=u.length};
+  let fileKey=null,encDict='';
+  if(password){
+    const pw=enc.encode(password).subarray(0,127),uv=rnd(8),uk=rnd(8),ov=rnd(8),ok_=rnd(8);fileKey=rnd(32);
+    const U=join([await hardHash(pw,uv,empty),uv,uk]),UE=await noPad(await hardHash(pw,uk,empty),zero,fileKey);
+    const O=join([await hardHash(pw,ov,U),ov,ok_]),OE=await noPad(await hardHash(pw,ok_,U),zero,fileKey);
+    const perms=join([new Uint8Array([252,255,255,255,255,255,255,255]),enc.encode('Tadb'),rnd(4)]),P=await noPad(fileKey,zero,perms);
+    encDict=`<< /Filter /Standard /V 5 /R 6 /Length 256 /P -4 /CF << /StdCF << /CFM /AESV3 /AuthEvent /DocOpen /Length 32 >> >> /StmF /StdCF /StrF /StdCF /U ${hex(U)} /O ${hex(O)} /UE ${hex(UE)} /OE ${hex(OE)} /Perms ${hex(P)} >>`;
+  }
+  const seal_=async data=>{if(!fileKey)return data;const iv=rnd(16);return join([iv,await cbc(fileKey,iv,data)])};
+  const obj=(n,body)=>{offsets[n]=size;emit(`${n} 0 obj\n${body}\nendobj\n`)};
+  const stream=async(n,dict,data)=>{const d=await seal_(data);offsets[n]=size;emit(`${n} 0 obj\n<< ${dict} /Length ${d.length} >>\nstream\n`);emit(d);emit('\nendstream\nendobj\n')};
+  emit('%PDF-2.0\n');emit(new Uint8Array([37,226,227,207,211,10]));
+  obj(1,'<< /Type /Catalog /Pages 2 0 R >>');
+  obj(2,`<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((p,i)=>`${3+i*3} 0 R`).join(' ')}] >>`);
+  for(let i=0;i<pages.length;i++){
+    const {jpg,w,h,paper}=pages[i],n=3+i*3;
+    let W=595,H=paper==='a4'?842:Math.round(595*h/w);
+    if(paper==='receipt'){W=298;H=Math.round(298*h/w)}
+    if(paper==='a4'&&w>h){W=842;H=595}
+    const k=Math.min(W/w,H/h),dw=w*k,dh=h*k;
+    obj(n,`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /XObject << /I ${n+2} 0 R >> >> /Contents ${n+1} 0 R >>`);
+    await stream(n+1,'',enc.encode(`q ${dw.toFixed(2)} 0 0 ${dh.toFixed(2)} ${((W-dw)/2).toFixed(2)} ${((H-dh)/2).toFixed(2)} cm /I Do Q`));
+    await stream(n+2,`/Type /XObject /Subtype /Image /Width ${w} /Height ${h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode`,jpg);
+  }
+  let count=3+pages.length*3,encRef='';
+  if(fileKey){obj(count,encDict);const id=hex(rnd(16));encRef=` /Encrypt ${count} 0 R /ID [${id} ${id}]`;count++}
+  const xref=size;
+  emit(`xref\n0 ${count}\n0000000000 65535 f \n`);for(let n=1;n<count;n++)emit(String(offsets[n]).padStart(10,'0')+' 00000 n \n');
+  emit(`trailer\n<< /Size ${count} /Root 1 0 R${encRef} >>\nstartxref\n${xref}\n%%EOF\n`);
+  return join(parts);
+}
+/* ---------- export: quality, size limit, watermark, password ---------- */
+function watermark(src,text){
+  const c=canvas(src.width,src.height),x=c.getContext('2d');x.drawImage(src,0,0);
+  if(!text)return c;
+  const fs=Math.max(14,Math.round(Math.min(c.width,c.height)/22));
+  x.font=`700 ${fs}px sans-serif`;x.fillStyle='rgba(200,30,30,.32)';x.textAlign='center';
+  x.translate(c.width/2,c.height/2);x.rotate(-Math.PI/6);
+  const span=Math.hypot(c.width,c.height),step=x.measureText(text).width+fs*3;
+  for(let y=-span/2,row=0;y<span/2;y+=fs*4,row++)for(let px=-span/2+(row%2)*step/2;px<span/2+step;px+=step)x.fillText(text,px,y);
+  return c;
+}
+const QUALITY={low:[1100,.6],medium:[1600,.74],high:[2400,.88]};
+async function buildPdf(d,{quality,limit,mark,password}){
+  if(d.kind==='pdf'&&!limit&&!mark&&!password&&quality==='high')return {bytes:await docBytes(d),fits:true};
+  const paper=d.dtype==='Receipt'?'receipt':'a4';
+  const src=(await pageCanvases(d,2400)).map(c=>watermark(c,mark));
+  const render=async(max,q)=>makePdf(await Promise.all(src.map(async c=>{const s=fit(c,max);return {jpg:await jpeg(s,q),w:s.width,h:s.height,paper}})),password);
+  if(!limit){const [m,q]=QUALITY[quality];return {bytes:await render(m,q),fits:true}}
+  let bytes,max=2400,q=.82;
+  for(let i=0;i<14;i++){
+    bytes=await render(max,q);
+    if(bytes.length<=limit)return {bytes,fits:true};
+    const ratio=limit/bytes.length;
+    if(q>.45)q=Math.max(.4,q-.14);else max=Math.round(max*Math.max(.55,Math.min(.85,Math.sqrt(ratio))));
+    if(max<500)break;
+  }
+  return {bytes,fits:false};
+}
+const kb=n=>n>=1048576?(n/1048576).toFixed(1)+' MB':Math.ceil(n/1024)+' KB';
+function shareForm(d){
+  stop();
+  app.innerHTML=`<button class="sm alt" id="bk">← Back</button><h1>📤 Download or share</h1><form class="box" id="f"><b>${esc(d.name)}</b>
+  <label>Quality</label>${radios('quality',[['low','Low'],['medium','Medium'],['high','High']],'high')}
+  <label>Or fit under a size (optional)</label><div class="row"><input name="limit" type="number" min="50" placeholder="e.g. 200"><select name="unit"><option value="1024">KB</option><option value="1048576">MB</option></select></div>
+  <label class="chk"><input type="checkbox" id="wm"> Add a watermark</label><input name="mark" hidden value="${esc('Copy for verification only · '+nice(today()))}" maxlength="60">
+  <label class="chk"><input type="checkbox" id="pw"> Protect the PDF with a password</label><div id="pwbox" hidden><input type="password" name="p1" placeholder="PDF password (6+ characters)" autocomplete="new-password"><input type="password" name="p2" placeholder="Type it again" autocomplete="new-password"><div class="mute">Use a different one from your app passphrase, and send it separately.</div></div>
+  <button id="go">Prepare PDF</button></form><div id="out"></div>`;
+  const f=$('#f');
+  $('#bk').onclick=()=>viewDoc(d);
+  $('#wm').onchange=e=>f.mark.hidden=!e.target.checked;$('#pw').onchange=e=>$('#pwbox').hidden=!e.target.checked;
+  f.oninput=f.onchange=()=>$('#out').innerHTML='';
+  f.onsubmit=async e=>{
+    e.preventDefault();
+    const locked=$('#pw').checked;
+    if(locked&&f.p1.value.length<6)return alert('Use at least 6 characters for the PDF password.');
+    if(locked&&f.p1.value!==f.p2.value)return alert('The PDF passwords do not match.');
+    $('#go').textContent='Preparing…';
+    try{
+      const {bytes,fits}=await buildPdf(d,{quality:f.quality.value,limit:(+f.limit.value||0)*+f.unit.value,mark:$('#wm').checked?f.mark.value.trim():'',password:locked?f.p1.value:''});
+      const name=(d.name.replace(/[^\p{L}\p{N} ._-]/gu,'').trim()||'document')+'.pdf';
+      const file=new File([bytes],name,{type:'application/pdf'});
+      $('#out').innerHTML=`<div class="box"><b>Ready: ${kb(bytes.length)}</b>${fits?'':'<div class="red">Could not get under that size. This is the smallest it can make.</div>'}<div class="mute">Check it is readable before sending. ${locked?'':'Anyone who gets this file can open it.'}</div><div class="pages" id="pv"></div><button id="sh">📤 Share</button><button class="alt" id="dl">⬇️ Download</button></div>`;
+      $('#sh').onclick=()=>{navigator.canShare?.({files:[file]})?navigator.share({files:[file]}).catch(()=>{}):alert('Sharing is not supported here. Use Download.')};
+      $('#dl').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)};
+      const pdf=await openPdf(bytes,locked?f.p1.value:undefined),pg=await pdf.getPage(1),vp=pg.getViewport({scale:1.2}),c=canvas(vp.width,vp.height);
+      await pg.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;$('#pv').appendChild(c);
+      $('#out').scrollIntoView();
+    }catch(err){$('#out').innerHTML=`<div class="box red">${err.message==='missing'?'The file is not on this device.':err.message==='toolong'?'PDFs over 30 pages can only be downloaded at High quality without watermark or password.':'Could not prepare the PDF.'}</div>`}
+    if($('#go'))$('#go').textContent='Prepare PDF';
+  };
+  window.scrollTo(0,0);
+}
+/* view with biometrics or passphrase */
+function askView(then){
+  askPass(then);
+  const stale=localStorage.getItem(K.synced)&&since(K.synced)>3*DAY&&(!localStorage.getItem(K.pwAt)||since(K.pwAt)>3*DAY);
+  if(!localStorage.getItem(BIO)||stale)return;
+  $('form',modal).insertAdjacentHTML('beforeend','<button type="button" class="alt" id="vbio">👆 Use Face ID / fingerprint</button>');
+  $('#vbio').onclick=async()=>{try{if(await bioUnlock()!==pass)throw 0;modal.hidden=true;modal.innerHTML='';then()}catch(e){$('.red',modal).textContent='Biometrics did not work. Use your passphrase.'}};
+}
+async function viewDoc(d){
+  stop();d=items[d.id];if(!d||d.del)return show('vault');
+  app.innerHTML=`<button class="sm alt" id="bk">← Vault</button><h1>${esc(d.name)}</h1><div class="mute">${esc(d.dtype)} · ${d.pages} page${d.pages>1?'s':''} · ${kb(d.size)}${d.expiry?' · expires '+nice(d.expiry):''}</div><div class="pages" id="pv"><p class="mute">Opening…</p></div><button id="sh">📤 Download or share</button><button class="alt" id="ed">Edit details</button>`;
+  $('#bk').onclick=()=>show('vault');$('#sh').onclick=()=>askPass(()=>shareForm(d));$('#ed').onclick=()=>askPass(()=>docForm(d));
+  window.scrollTo(0,0);
+  const box=$('#pv');
+  try{const pages=await pageCanvases(d,1500);if(!box.isConnected||!key)return;box.innerHTML='';pages.forEach(c=>box.appendChild(c))}
+  catch(e){if(box.isConnected){box.innerHTML=`<p class="red">${e.message==='missing'?'This file is not on this device yet. On the device that has it, use Sync → Send documents file, then open that file here.':e.message==='toolong'?'Too many pages to show here. Use Download.':'Could not open this document.'}</p>`;if(e.message==='missing')$('#sh').hidden=true}}
+}
+const docLinks=(field,id)=>list('doc').filter(d=>d[field]===id);
+const docChips=docs=>docs.map(d=>`<button type="button" class="sm alt" data-doc="${esc(d.id)}">📎 ${esc(d.name)}</button>`).join('');
+const bindDocs=()=>on('[data-doc]',el=>{const d=items[el.dataset.doc];askView(()=>viewDoc(d))});
+let docFilter='All';
+function docSection(){
+  const docs=list('doc').sort((a,b)=>b.at-a.at), types=['All',...DTYPES.filter(t=>docs.some(d=>d.dtype===t))];
+  if(!types.includes(docFilter))docFilter='All';
+  return `<h2>📄 Documents</h2><div class="trio3"><button id="s-doc">📄 Document</button><button id="s-id">🪪 ID card</button><button id="s-rec">🧾 Receipt</button></div><label class="file">📥 Import a PDF<input type="file" id="ipdf" accept="application/pdf" hidden></label>
+  ${types.length>2?'<div class="filters">'+types.map(t=>`<button class="sm ${t===docFilter?'':'alt'}" data-dt="${t}">${t}</button>`).join('')+'</div>':''}
+  ${docs.filter(d=>docFilter==='All'||d.dtype===docFilter).map(d=>`<div class="box row" data-doc="${esc(d.id)}"><div class="ico">${d.dtype==='Receipt'?'🧾':d.kind==='pdf'?'📕':'📄'}</div><div class="grow"><b>${esc(d.name)}</b><div class="mute">${esc(d.dtype)} · ${kb(d.size)}${d.expiry?' · expires '+nice(d.expiry):''}</div></div><span class="mute">View ›</span></div>`).join('')}`;
+}
+function bindDocSection(){
+  on('#s-doc',()=>startScan('doc'));on('#s-id',()=>startScan('id'));on('#s-rec',()=>startScan('receipt'));
+  on('[data-dt]',el=>{docFilter=el.dataset.dt;vaultView()});bindDocs();
+  $('#ipdf').onchange=e=>{if(e.target.files[0])importPdf(e.target.files[0])};
+}
+/* files travel inside backup / documents files, already encrypted with their own keys */
+async function bundle(all){
+  const docs=list('doc'),files={};
+  for(const d of Object.values(items).filter(r=>r.type==='doc')){const f=await fget(d.id);if(f)files[d.id]=b64(f)}
+  const body=all?{items,meta}:{items:Object.fromEntries(docs.map(d=>[d.id,items[d.id]])),docsOnly:true};
+  const o=JSON.parse(await seal(body));o.files=files;return JSON.stringify(o);
+}
+async function takeFiles(text){const files=JSON.parse(text).files||{};for(const [id,v] of Object.entries(files))if(items[id]?.type==='doc')await fput(id,unb64(v))}
+function saveLater(name,text,after){
+  modal.hidden=false;
+  modal.innerHTML=`<form class="box glass"><b>File ready: ${kb(text.length)}</b><button>Save / share file</button><button type="button" class="alt">Close</button></form>`;
+  const close=()=>{modal.hidden=true;modal.innerHTML=''};
+  $('form',modal).onsubmit=async e=>{e.preventDefault();if(await giveFile(name,text,'text/plain')){after?.();close()}};
+  $('.alt',modal).onclick=close;
+}
+/* keep the PDF reader available offline */
+if('caches' in window)caches.open('mb-app').then(c=>['pdfjs.min.mjs','pdfworker.min.mjs'].forEach(f=>c.match(f).then(m=>m||c.add(f)))).catch(()=>{});
 
 lockScreen();
 </script></body></html>
