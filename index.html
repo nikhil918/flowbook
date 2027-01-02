@@ -2,7 +2,7 @@
 <html lang="en"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'">
 <meta name="theme-color" content="#6c4cf1">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Flowbook">
@@ -356,6 +356,14 @@ a.btn{display:block;text-align:center;text-decoration:none;border-radius:99px;pa
 #hqr svg{display:block;width:100%;height:auto}#hqr{background:#fff;padding:18px}
 .dfield{display:grid;grid-template-columns:2fr 3fr;gap:8px;margin-bottom:8px}.dfield input{margin:0;min-width:0}
 .cam button.shutter,.cam button.shutter:active{position:absolute!important;bottom:14px!important;left:50%!important;animation:none!important}
+
+/* the crop picture fits the screen, and Save / Use this stay visible */
+.crop{width:fit-content;max-width:100%;margin:0 auto 8px}
+.crop canvas{width:auto;height:auto;max-width:min(calc(100vw - 48px),440px);max-height:52vh;max-height:52svh}
+.dock{position:sticky;bottom:env(safe-area-inset-bottom);z-index:6;padding:6px 0 8px}
+.dock>button{margin:0;box-shadow:0 6px 22px #000c}
+.dock .duo{margin:8px 0 0}.dock .duo button{margin:0;background:#17171c}
+.dfield{grid-template-columns:1fr 1fr}.dfield input.fl{font-size:12.5px;padding-left:10px;padding-right:6px}
 </style></head><body>
 <button id="update" hidden style="margin:0;border-radius:0">⬆️ Update available. Tap to install</button>
 <main id="app"></main>
@@ -12761,7 +12769,7 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
 /***/ })
 /******/ ])["default"];
 });</script>
-<script>const VERSION='cfe9fe01';
+<script>const VERSION='64ff90f3';
 'use strict';
 const STORE='moneybook.v1', enc=new TextEncoder(), dec=new TextDecoder();
 const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
@@ -13329,8 +13337,8 @@ function loans(){
 
 /* generic form page */
 function page(title,body,onSave,onDelete){
-  stop();
-  app.innerHTML=`<h1>${esc(title)}</h1><form class="box" id="f">${body}<button>Save</button><button type="button" class="alt" id="x">Cancel</button>${onDelete?'<button type="button" class="alt red" id="del">🗑️ Delete</button>':''}</form>`;
+  stop();nav.hidden=true;
+  app.innerHTML=`<h1>${esc(title)}</h1><form class="box" id="f">${body}<div class="dock"><button>Save</button></div><button type="button" class="alt" id="x">Cancel</button>${onDelete?'<button type="button" class="alt red" id="del">🗑️ Delete</button>':''}</form>`;
   const f=$('#f');
   f.onsubmit=async e=>{e.preventDefault();if(onSave(Object.fromEntries(new FormData(f)),f)===false)return;await save();show(tab)};
   $('#x').onclick=()=>show(tab);
@@ -13779,12 +13787,14 @@ async function hotRead(text,want){
   if(o.hs!==want)throw 'That is the wrong code. Start on one phone and Join on the other.';
   if(o.dev===meta.dev)throw 'That came from this phone.';
   const known=items['dev-'+o.dev]&&!items['dev-'+o.dev].del;
-  if(meta.joining&&o.joining)throw 'Both phones are waiting to be added. Use your existing phone.';
-  if(!meta.joining&&!known){
-    if(!o.joining)throw 'That phone is not one of your devices. Add it under My devices first.';
-    if(devices().length>=4)throw 'You already have 4 devices. Remove one first.';
-    if(!confirm(`Approve "${o.name}" as one of your devices?`))throw 'Not approved.';
-    register(o.name,o.dev);meta.peers[o.dev]={ack:0,got:0};await save();
+  // both phones have the passphrase and were scanned by hand, so the person can approve here
+  const both=meta.joining&&o.joining;
+  if(both||(!meta.joining&&!known)){
+    if(!known&&devices().length+(both?2:1)>4)throw 'You already have 4 devices. Remove one first.';
+    if(!confirm(both?`Connect this phone and "${o.name}" as your devices? Entries on both are kept.`:`Approve "${o.name}" as one of your devices?`))throw 'Not approved.';
+    if(both){meta.joining=false;register(items['dev-'+meta.dev]?.name||meta.name||'My phone')}
+    if(!known){register(o.name,o.dev);meta.peers[o.dev]={ack:0,got:0}}
+    await save();
   }
   return o;
 }
@@ -14164,7 +14174,7 @@ async function camera(){
 }
 function crop(shot){
   stop();nav.hidden=true;
-  app.innerHTML=`<h1>✂️ Drag the corners</h1><div class="crop"><canvas></canvas><svg><polygon/></svg>${'<i></i>'.repeat(4)}${'<i class="mid"></i>'.repeat(4)}</div><div class="mute">Drag a corner dot, or a middle dot to move a whole edge.</div><button id="ok">Use this</button><button class="alt" id="rot">↻ Rotate</button><button class="alt" id="re">Retake</button>`;
+  app.innerHTML=`<h1>✂️ Drag the corners</h1><div class="crop"><canvas></canvas><svg><polygon/></svg>${'<i></i>'.repeat(4)}${'<i class="mid"></i>'.repeat(4)}</div><div class="mute">Drag a corner dot, or a middle dot to move a whole edge.</div><div class="dock"><button id="ok">Use this</button><div class="duo"><button class="alt" id="rot">↻ Rotate</button><button class="alt" id="re">Retake</button></div></div>`;
   const view=$('.crop canvas');view.width=shot.width;view.height=shot.height;view.getContext('2d').drawImage(shot,0,0);
   const m=.06,q=[[m,m],[1-m,m],[1-m,1-m],[m,1-m]].map(([x,y])=>({x,y})),dots=$$('.crop i');
   const draw=()=>{dots.forEach((d,i)=>{const a=q[i%4],b=i<4?a:q[(i+1)%4];d.style.left=(a.x+b.x)*50+'%';d.style.top=(a.y+b.y)*50+'%';if(i>=4){const r=view.getBoundingClientRect();d.style.rotate=Math.atan2((b.y-a.y)*r.height,(b.x-a.x)*r.width)+'rad'}});const r=view.getBoundingClientRect();$('.crop svg').setAttribute('viewBox',`0 0 ${r.width} ${r.height}`);$('.crop polygon').setAttribute('points',q.map(p=>`${p.x*r.width},${p.y*r.height}`).join(' '))};
@@ -14176,7 +14186,7 @@ function crop(shot){
       dx=Math.max(-Math.min(...start.map(p=>p.x)),Math.min(1-Math.max(...start.map(p=>p.x)),dx));dy=Math.max(-Math.min(...start.map(p=>p.y)),Math.min(1-Math.max(...start.map(p=>p.y)),dy));
       moving.forEach((k,j)=>q[k]={x:clamp(start[j].x+dx),y:clamp(start[j].y+dy)});draw()};
     d.onpointerup=d.onpointercancel=()=>d.onpointermove=null}});
-  requestAnimationFrame(draw);
+  requestAnimationFrame(draw);window.scrollTo(0,0);
   $('#re').onclick=camera;
   $('#rot').onclick=()=>{const c=canvas(shot.height,shot.width),x=c.getContext('2d');x.translate(c.width,0);x.rotate(Math.PI/2);x.drawImage(shot,0,0);crop(c)};
   $('#ok').onclick=()=>{
@@ -14202,7 +14212,7 @@ function review(){
   app.innerHTML=`<button class="sm alt" id="x">✕ Cancel</button><h1>Preview</h1><div class="pages" id="pv"></div>
   <label>Filter</label>${radios('flt',[['original','Original'],['enhanced','Enhanced'],['gray','Grayscale'],['bw','Black & white']],scan.filter)}
   ${scan.mode==='id'?'<label>Card size on the page</label>'+radios('cs',[['actual','Actual size'],['large','Enlarged']],scan.card):'<button class="alt" id="add">+ Add page</button>'}
-  <button id="next">Next: save</button>`;
+  <div class="dock"><button id="next">Next: save</button></div>`;
   const draw=()=>{
     $('#pv').innerHTML=finalPages().map((c,i)=>`<figure><img src="${fit(c,900).toDataURL('image/jpeg',.8)}" alt="Page ${i+1}">${scan.mode==='id'?'':`<figcaption><button class="sm alt" data-up="${i}">↑</button><button class="sm alt" data-rm="${i}">Delete</button></figcaption>`}</figure>`).join('');
     on('[data-up]',el=>{const i=+el.dataset.up;if(i){[scan.pages[i-1],scan.pages[i]]=[scan.pages[i],scan.pages[i-1]];draw()}});
