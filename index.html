@@ -12769,7 +12769,7 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
 /***/ })
 /******/ ])["default"];
 });</script>
-<script>const VERSION='64ff90f3';
+<script>const VERSION='4d1c1e0e';
 'use strict';
 const STORE='moneybook.v1', enc=new TextEncoder(), dec=new TextDecoder();
 const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
@@ -13747,7 +13747,7 @@ async function textIn(text){
 }
 /* Hotspot sync: a direct connection between the two phones. Each shows one sealed code with its connection details, so only a phone with the same passphrase can answer. */
 function hotspotView(){
-  stop();
+  stop();nav.hidden=true;
   app.innerHTML=`<button class="sm alt" id="bk">← Settings</button><h1>📶 Hotspot sync</h1>
   <div class="box" id="hintro">1. Turn on the hotspot on one phone and connect the other to it.<br>2. Open Flowbook on both and come to this screen.<br>3. Tap <b>Start</b> on one and <b>Join</b> on the other.<button id="hstart">Start (phone 1)</button><button class="alt" id="hjoin">Join (phone 2)</button></div>
   <div class="box" id="hstep" hidden></div><div class="box" id="hqr" hidden></div><div class="cam" id="hcam" hidden><video playsinline muted></video></div><button id="hscan" hidden>Scan the other phone's code</button>`;
@@ -13763,7 +13763,8 @@ function hotFail(e){
 }
 async function hotCamera(){
   stop();busy=true;$('#hintro').hidden=true;
-  const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1280}}});
+  const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1920},height:{ideal:1080}}});
+  s.getVideoTracks()[0].applyConstraints({advanced:[{focusMode:'continuous'}]}).catch(()=>{});
   if(!$('#hcam')){s.getTracks().forEach(t=>t.stop());throw 'Cancelled.'}
   stream=s;
 }
@@ -13774,16 +13775,33 @@ function hotPeer(){
   return hot=me;
 }
 const gathered=pc=>new Promise(ok=>{if(pc.iceGatheringState==='complete')return ok();const t=setTimeout(ok,4000);pc.addEventListener('icegatheringstatechange',()=>{if(pc.iceGatheringState==='complete'){clearTimeout(t);ok()}})});
-const hello=d=>({hs:d.type,sdp:d.sdp,dev:meta.dev,name:items['dev-'+meta.dev]?.name||meta.name||'New device',joining:!!meta.joining});
+const hexB64=h=>b64(Uint8Array.from(h.split(':'),x=>parseInt(x,16)));
+const b64Hex=b=>[...unb64(b)].map(x=>x.toString(16).padStart(2,'0')).join(':').toUpperCase();
+const line=(sdp,re)=>(sdp.match(re)||[])[1];
+async function hotPack(d){
+  const addr=(d.sdp.match(/^a=candidate:.*$/gm)||[]).map(l=>l.trim().split(' ')).filter(c=>c[2].toLowerCase()==='udp'&&c[7]==='host').slice(0,4).map(c=>[c[4],+c[5]]);
+  const data=[d.type==='offer'?0:1,meta.dev,(items['dev-'+meta.dev]?.name||meta.name||'New device').slice(0,30),meta.joining?1:0,
+    line(d.sdp,/a=ice-ufrag:(\S+)/),line(d.sdp,/a=ice-pwd:(\S+)/),hexB64(line(d.sdp,/a=fingerprint:sha-256 (\S+)/i)),addr];
+  const iv=rnd(12), ct=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},key,enc.encode(JSON.stringify(data))));
+  return 'HS2|'+b64(join([salt,iv,ct]));
+}
+async function hotOpen(text){
+  const u=unb64(text.slice(4)), k=await derive(pass,u.slice(0,16));
+  const [t,dev,name,joining,ufrag,pwd,fp,addr]=JSON.parse(dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:u.slice(16,28)},k,u.slice(28))));
+  const sdp=['v=0','o=- 1 2 IN IP4 127.0.0.1','s=-','t=0 0','a=group:BUNDLE 0','m=application 9 UDP/DTLS/SCTP webrtc-datachannel','c=IN IP4 0.0.0.0','a=mid:0',
+    'a=ice-ufrag:'+ufrag,'a=ice-pwd:'+pwd,'a=fingerprint:sha-256 '+b64Hex(fp),'a=setup:'+(t?'active':'actpass'),'a=sctp-port:5000','a=max-message-size:262144',
+    ...addr.map(([ip,port],i)=>`a=candidate:${i+1} 1 udp ${2113937151-i} ${ip} ${port} typ host`),''].join('\r\n');
+  return {hs:t?'answer':'offer',sdp,dev,name,joining:!!joining};
+}
 async function hotCode(desc){
-  const text='HS1|'+await seal(hello(desc));
+  const text=await hotPack(desc);
   if(!$('#hqr'))return;
   const q=qrcode(0,'L');q.addData(text);q.make();
   $('#hqr').hidden=false;$('#hqr').innerHTML=q.createSvgTag({cellSize:4,margin:0,scalable:true});$('#hqr').dataset.code=text;$('#hqr').scrollIntoView();
 }
 async function hotRead(text,want){
   let o;
-  try{o=await open_(text.slice(4))}catch(e){throw 'Could not open that code. Both phones need the same passphrase.'}
+  try{o=await hotOpen(text)}catch(e){throw 'Could not open that code. Both phones need the same passphrase.'}
   if(o.hs!==want)throw 'That is the wrong code. Start on one phone and Join on the other.';
   if(o.dev===meta.dev)throw 'That came from this phone.';
   const known=items['dev-'+o.dev]&&!items['dev-'+o.dev].del;
@@ -13800,15 +13818,29 @@ async function hotRead(text,want){
 }
 async function hotScan(want,then){
   $('#hcam').hidden=false;const v=$('#hcam video');v.srcObject=stream;await v.play();$('#hcam').scrollIntoView();
-  const c=document.createElement('canvas'),x=c.getContext('2d',{willReadFrequently:true});
-  timer=setInterval(()=>{
+  // Android's own code reader is much better than ours; use it where it exists
+  let det=null;
+  try{if((await window.BarcodeDetector?.getSupportedFormats())?.includes('qr_code'))det=new BarcodeDetector({formats:['qr_code']})}catch(e){}
+  const c=document.createElement('canvas'),x=c.getContext('2d',{willReadFrequently:true});let reading=false,n=0;
+  clearInterval(timer);
+  const id=timer=setInterval(async()=>{
     lastTouch=Date.now();
-    if(!v.videoWidth)return;
-    c.width=v.videoWidth;c.height=v.videoHeight;x.drawImage(v,0,0);
-    const hit=jsQR(x.getImageData(0,0,c.width,c.height).data,c.width,c.height);
-    if(!hit?.data.startsWith('HS1|'))return;
+    if(reading||!v.videoWidth)return;
+    reading=true;let text='';
+    try{
+      if(det)text=(await det.detect(v)).find(h=>h.rawValue.startsWith('HS2|'))?.rawValue||'';
+      if(!text){   // alternate between the whole picture and its middle, which reads small codes better
+        const W=v.videoWidth,H=v.videoHeight,cut=n++%2?Math.round(Math.min(W,H)*.7):0, w=cut||W, h=cut||H;
+        c.width=w;c.height=h;x.drawImage(v,(W-w)/2,(H-h)/2,w,h,0,0,w,h);
+        text=jsQR(x.getImageData(0,0,w,h).data,w,h)?.data||'';
+      }
+    }catch(e){det=null}
+    reading=false;
+    if(id!==timer)return;
+    if(text.startsWith('HS1|'))return hotFail('The other phone has an older version. Update both phones.');
+    if(!text.startsWith('HS2|'))return;
     clearInterval(timer);timer=null;$('#hcam').hidden=true;
-    hotRead(hit.data,want).then(then).catch(hotFail);
+    hotRead(text,want).then(then).catch(hotFail);
   },150);
 }
 async function hotStart(){
@@ -13817,7 +13849,7 @@ async function hotStart(){
   hotWire(me,ch,()=>other);
   await pc.setLocalDescription(await pc.createOffer());await gathered(pc);
   await hotCode(pc.localDescription);
-  hsay('<b>Step 1.</b> Let phone 2 scan this code. Then tap the button below and scan the code it shows.');
+  hsay('<b>Step 1.</b> Turn this screen’s brightness up and let phone 2 scan the code from about 20 cm away. Then tap the button below and scan the code it shows.');
   me.answer=async o=>{other=o;await pc.setRemoteDescription({type:'answer',sdp:o.sdp});$('#hqr').hidden=true;hsay('Connecting…');me.wait=setTimeout(()=>{if(hot===me&&!me.done)hotFail()},25000)};
   $('#hscan').hidden=false;
   $('#hscan').onclick=()=>{$('#hscan').hidden=true;$('#hqr').hidden=true;hsay('Point at the code on phone 2.');hotScan('answer',me.answer).catch(hotFail)};
@@ -13829,7 +13861,7 @@ async function hotJoin(){
     let ch=null;pc.ondatachannel=e=>{ch=e.channel;hotWire(me,ch,()=>o)};
     await pc.setRemoteDescription({type:'offer',sdp:o.sdp});await pc.setLocalDescription(await pc.createAnswer());await gathered(pc);
     await hotCode(pc.localDescription);camOff();
-    hsay('<b>Step 2.</b> Now let phone 1 scan this code, straight away.');
+    hsay('<b>Step 2.</b> Turn this screen’s brightness up and let phone 1 scan this code, straight away.');
   };
   hsay('Point at the code on phone 1.');
   await hotScan('offer',me.offer);
